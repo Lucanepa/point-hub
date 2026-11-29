@@ -22,6 +22,7 @@
 // over the console (tests write to a file with OUTPUT=/tmp/x.mkv DURATION=30).
 
 import fs from 'node:fs'
+import os from 'node:os'
 import http from 'node:http'
 import path from 'node:path'
 import { spawn, spawnSync, execFile } from 'node:child_process'
@@ -97,7 +98,8 @@ export const maskOutput = (url) => String(url || '').replace(/^(rtmps?:\/\/[^/]+
  * @param {{ name: string, index: string, dev: string }[]} nodes  from /sys/class/video4linux
  */
 export function pickVideoDevice(nodes) {
-  const capture = nodes.filter((n) => n.index.trim() === '0')
+  // USB cameras only: a Pi 5 also has its own video nodes (rpi-hevc-dec, pispbe-*) that give no picture
+  const capture = nodes.filter((n) => n.index.trim() === '0' && n.usb !== false)
   const osmo = capture.find((n) => /osmo|dji/i.test(n.name))
   if (osmo) return osmo.dev
   const other = capture.find((n) => !/integrated|laptop|webcam module|facetime/i.test(n.name))
@@ -124,6 +126,7 @@ function listVideoNodes() {
     dev: `/dev/${d}`,
     name: fs.readFileSync(`${base}/${d}/name`, 'utf8').trim(),
     index: fs.existsSync(`${base}/${d}/index`) ? fs.readFileSync(`${base}/${d}/index`, 'utf8') : '0',
+    usb: (() => { try { return fs.realpathSync(`${base}/${d}/device`).includes('/usb') } catch { return false } })(),
   }))
 }
 
@@ -160,6 +163,32 @@ export function pickInputFormat(listText, want) {
 function probeFormats(dev) {
   const r = spawnSync(process.env.FFMPEG || 'ffmpeg', ['-hide_banner', '-f', 'v4l2', '-list_formats', 'all', '-i', dev], { encoding: 'utf8', timeout: 10000 })
   return `${r.stderr || ''}${r.stdout || ''}`
+}
+
+// ── GoPro (HERO9 and newer): its USB webcam is a small network (the camera at 172.2x.1yz.51) and the
+// video an MPEG-TS stream (H.264 + AAC) sent to this computer's UDP port 8554 once started.
+export const GOPRO_UDP = 'udp://@0.0.0.0:8554?overrun_nonfatal=1&fifo_size=50000000'
+const GOPRO_RES = { '1920x1080': 12, '1280x720': 7 }
+
+/** The GoPro's address from this computer's addresses on its USB network, or null. */
+export function goproAddress(ifaces = os.networkInterfaces()) {
+  for (const list of Object.values(ifaces)) {
+    for (const a of list || []) {
+      if (a.family === 'IPv4' && /^172\.2\d\.1\d\d\.\d+$/.test(a.address)) return a.address.replace(/\.\d+$/, '.51')
+    }
+  }
+  return null
+}
+
+/** Starts the GoPro's webcam (linear lens) and answers true, or false when no GoPro answers. */
+async function startGoPro(cfg) {
+  const cam = goproAddress()
+  if (!cam) return false
+  try {
+    const res = GOPRO_RES[cfg.SIZE] || 12
+    const r = await fetch(`http://${cam}:8080/gopro/webcam/start?res=${res}&fov=4`, { signal: AbortSignal.timeout(8000) })
+    return r.ok
+  } catch { return false }
 }
 
 const isPi4 = () => {
@@ -205,6 +234,9 @@ export function ffmpegArgs(cfg, hw) {
   if (hw.video === 'test') {
     // no camera: a moving test picture, to check the stream path at home or in the hall
     args.push('-re', '-f', 'lavfi', '-i', `testsrc2=size=${cfg.SIZE}:rate=${fps}`)
+  } else if (/^udp:/.test(hw.video)) {
+    // a GoPro's webcam stream: picture and sound in one MPEG-TS
+    args.push('-thread_queue_size', '512', '-use_wallclock_as_timestamps', '1', '-i', hw.video)
   } else {
     args.push('-f', 'v4l2')
     if (input) args.push('-input_format', input.format, '-video_size', input.size)
@@ -219,11 +251,11 @@ export function ffmpegArgs(cfg, hw) {
   args.push('-f', 'image2pipe', '-framerate', cfg.FEED_FPS, '-use_wallclock_as_timestamps', '1', '-thread_queue_size', '64', '-i', 'pipe:0')
   // a camera that gives another size (or shape) than the stream: scaled to fit, black bars if needed
   const [w, h] = cfg.SIZE.split('x')
-  const camScale = hw.video !== 'test' && input?.size !== cfg.SIZE
+  const camScale = hw.video !== 'test' && !/^udp:/.test(hw.video) && input?.size !== cfg.SIZE
     ? `,scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2`
     : ''
   args.push('-filter_complex',
-    `[0:v]fps=${fps}${camScale}[cam];[2:v]format=rgba[bug];[cam][bug]overlay=${region.x}:${region.y}:eof_action=repeat:format=auto,format=yuv420p[v];[1:a]aresample=async=1000[a]`,
+    `[0:v]fps=${fps}${camScale}[cam];[2:v]format=rgba[bug];[cam][bug]overlay=${region.x}:${region.y}:eof_action=repeat:format=auto,format=yuv420p[v];${/^udp:/.test(hw.video) ? '[0:a]' : '[1:a]'}aresample=async=1000[a]`,
     '-map', '[v]', '-map', '[a]')
   if (encoder === 'libx264') {
     args.push('-c:v', 'libx264', '-preset', cfg.X264_PRESET, '-tune', 'zerolatency', '-profile:v', 'high')
@@ -365,9 +397,10 @@ export function makeStreamer({ env = process.env, getSettings = () => ({}) } = {
     }
   }
 
-  function ffmpegLoop(r) {
+  async function ffmpegLoop(r) {
     if (r.stop) return
-    const video = r.cfg.VIDEO_DEVICE === 'auto' ? pickVideoDevice(listVideoNodes()) : r.cfg.VIDEO_DEVICE
+    let video = r.cfg.VIDEO_DEVICE === 'auto' ? pickVideoDevice(listVideoNodes()) : r.cfg.VIDEO_DEVICE
+    if (!video && r.cfg.VIDEO_DEVICE === 'auto' && await startGoPro(r.cfg)) { video = GOPRO_UDP; log('camera: GoPro webcam started') }
     status.camera = video
     if (!video) {
       Object.assign(status, { state: 'waiting', detail: 'No camera: plug in the Osmo and tap Webcam on it' })
@@ -375,11 +408,11 @@ export function makeStreamer({ env = process.env, getSettings = () => ({}) } = {
       return
     }
     let audioCard = null
-    if (r.cfg.AUDIO_DEVICE === 'auto' && video !== 'test') {
+    if (r.cfg.AUDIO_DEVICE === 'auto' && video !== 'test' && !/^udp:/.test(video)) {
       try { audioCard = pickAudioCard(fs.readFileSync('/proc/asound/cards', 'utf8')) } catch { /* no ALSA */ }
     } else if (!['auto', 'none'].includes(r.cfg.AUDIO_DEVICE)) audioCard = r.cfg.AUDIO_DEVICE
     status.sound = audioCard
-    const input = video !== 'test' && r.cfg.INPUT_FORMAT === 'auto' ? pickInputFormat(probeFormats(video), r.cfg.SIZE) : null
+    const input = video !== 'test' && !/^udp:/.test(video) && r.cfg.INPUT_FORMAT === 'auto' ? pickInputFormat(probeFormats(video), r.cfg.SIZE) : null
     if (input) log(`camera: ${input.format} ${input.size}`)
     const args = ffmpegArgs(r.cfg, { video, audioCard, pi4: isPi4(), input })
     log(`stream: ${video}${audioCard ? ` + sound ${audioCard}` : ' (no sound card: silence)'} → ${maskOutput(r.cfg.OUTPUT)}`)

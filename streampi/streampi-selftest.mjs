@@ -1,7 +1,7 @@
 // node streampi/streampi-selftest.mjs — the pure parts of streampi.js: settings, camera and sound
 // card picking, ffmpeg's arguments. No camera, no ffmpeg, no browser.
 import assert from 'node:assert/strict'
-import { buildConfig, missing, maskOutput, cleanSettings, publicSettings, pickVideoDevice, pickAudioCard, ffmpegArgs, overlayRegion, pickInputFormat, LEDBOX_TAILNET, makeTitle, ytSetLiveTitle, ytDevicePoll, splitTerse, bestNetwork } from './streampi.js'
+import { buildConfig, missing, maskOutput, cleanSettings, publicSettings, pickVideoDevice, pickAudioCard, ffmpegArgs, overlayRegion, pickInputFormat, LEDBOX_TAILNET, makeTitle, ytSetLiveTitle, ytDevicePoll, splitTerse, bestNetwork, goproAddress, GOPRO_UDP } from './streampi.js'
 
 // settings → one stream: YouTube by default, the key after the slash, 1080p unless 720p
 const cfg = buildConfig({}, { overlayUrl: 'http://192.168.5.1:8890/overlay', streamKey: 'abcd-1234' })
@@ -42,6 +42,10 @@ const fw13 = [
 assert.equal(pickVideoDevice(fw13), '/dev/video2')
 assert.equal(pickVideoDevice(fw13.slice(0, 2)), null)
 assert.equal(pickVideoDevice([{ dev: '/dev/video0', name: 'USB Camera', index: '0' }]), '/dev/video0')
+// a Pi 5's own video nodes are not cameras (the 29.11 bug: /dev/video19 rpi-hevc-dec was picked)
+const pi5 = [{ dev: '/dev/video19', name: 'rpi-hevc-dec', index: '0', usb: false }, { dev: '/dev/video20', name: 'pispbe-input', index: '0', usb: false }]
+assert.equal(pickVideoDevice(pi5), null)
+assert.equal(pickVideoDevice([...pi5, { dev: '/dev/video0', name: 'OsmoAction6_SN:1: OsmoAc', index: '0', usb: true }]), '/dev/video0')
 
 // sound card: the Osmo's, as fw13's /proc/asound/cards lists it (26.11.2026)
 const cards = ` 0 [Generic        ]: HDA-Intel - HD-Audio Generic
@@ -146,5 +150,13 @@ assert.equal(bestNetwork(nets, ['KSCW_eScoresheet', 'SCHULEN_KTZH'], 'KSCW_eScor
 assert.equal(bestNetwork(nets, ['KSCW_eScoresheet', 'Luca_Hotspot'], 'KSCW_eScoresheet'), null, 'never down')
 assert.equal(bestNetwork(nets, ['Luca_Hotspot'], null).ssid, 'Luca_Hotspot', 'anything beats nothing')
 assert.equal(bestNetwork(nets, ['SCHULEN_KTZH'], 'Some_Cafe_WiFi').ssid, 'SCHULEN_KTZH', 'a saved one beats an unknown one')
+
+// GoPro: its USB network gives this computer 172.2x.1yz.52; the camera is .51; picture + sound from the UDP stream
+assert.equal(goproAddress({ eth1: [{ family: 'IPv4', address: '172.25.195.52' }], wlan0: [{ family: 'IPv4', address: '10.0.0.148' }] }), '172.25.195.51')
+assert.equal(goproAddress({ wlan0: [{ family: 'IPv4', address: '10.0.0.148' }] }), null)
+const g = ffmpegArgs(cfg, { video: GOPRO_UDP, audioCard: null, pi4: false, input: null }).join(' ')
+assert.match(g, /-use_wallclock_as_timestamps 1 -i udp:\/\/@0\.0\.0\.0:8554/)
+assert.match(g, /\[0:a\]aresample/)
+assert.ok(!g.includes('scale='))
 
 console.log('streampi selftest: ok')
