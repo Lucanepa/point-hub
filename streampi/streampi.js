@@ -520,7 +520,12 @@ export function makeStreamer({ env = process.env, getSettings = () => ({}) } = {
     if (!r) return
     r.stop = true
     clearTimeout(r.retry)
-    if (r.ff) r.ff.kill('SIGINT') // ffmpeg ends the stream cleanly
+    if (r.ff) {
+      const ff = r.ff
+      ff.kill('SIGINT') // ffmpeg ends the stream cleanly
+      // a GoPro run waiting on UDP ignores SIGINT; never leave it holding the camera
+      setTimeout(() => { if (ff.exitCode === null && ff.signalCode === null) ff.kill('SIGKILL') }, 5000).unref()
+    }
     r.browser?.close().catch(() => {})
     run = null
     Object.assign(status, { state: 'stopped', detail: '', overlay: 'off', overlaySource: null, since: null, fps: null, bitrate: null, speed: null })
