@@ -59,13 +59,15 @@ const dongle = ' 0 [Generic        ]: HDA-Intel - HD-Audio Generic\n 2 [MS2109  
 assert.equal(pickAudioCard(dongle), 'MS2109')
 assert.equal(pickAudioCard(dongle + '\n' + cards), 'OsmoAction6SN39')
 
-// ffmpeg: camera + microphone + scorebug pipe, all on the wall clock; steady fps; x264 off a Pi 4
+// ffmpeg: camera + microphone on the wall clock, the scorebug file re-read inside the filtergraph; steady fps; x264 off a Pi 4
 const osmo = { format: 'h264', size: '1920x1080' }
 const a = ffmpegArgs(cfg, { video: '/dev/video2', audioCard: 'OsmoAction6SN39', pi4: false, input: osmo })
 const s = a.join(' ')
 assert.match(s, /-f v4l2 -input_format h264 -video_size 1920x1080 -framerate 30 -use_wallclock_as_timestamps 1 .*-i \/dev\/video2/)
 assert.match(s, /-f alsa -use_wallclock_as_timestamps 1 .*-i plughw:CARD=OsmoAction6SN39/)
-assert.match(s, /-f image2pipe -framerate 4 -use_wallclock_as_timestamps 1 .*-i pipe:0/)
+assert.match(s, /movie=[^:]+\/scorebug\.png:f=image2:loop=0,setpts=N\/\(4\*TB\)/)
+assert.ok(!s.includes('pipe:0'), 'no scorebug pipe: it stalled the camera at 1080p')
+assert.throws(() => ffmpegArgs({ ...cfg, SCOREBUG_PNG: '/tmp/a:b.png' }, { video: 'test', audioCard: null, pi4: false }))
 assert.match(s, /\[0:v\]fps=30\[cam\].*overlay=0:0:eof_action=repeat.*\[1:a\]aresample=async=1000\[a\]/)
 
 // only the scorebug's corner is captured and blended: half the width, 45 % of the height
@@ -89,10 +91,12 @@ const pi = ffmpegArgs(cfg, { video: '/dev/video0', audioCard: null, pi4: true, i
 assert.match(pi, /-c:v h264_v4l2m2m -i \/dev\/video0/)
 assert.match(pi, /-c:v h264_v4l2m2m -b:v/)
 
-// camera formats: the Osmo's list (fw13, 26.11.2026) gives H.264 at 1080p
+// camera formats: the Osmo's list (fw13, 26.11.2026) gives MJPEG at 1080p (its H.264 smeared, 29.11);
+// H.264 only where MJPEG lacks the size
 const osmoList = `[video4linux2,v4l2 @ 0x5806d6ef2f40] Compressed:       mjpeg :          Motion-JPEG : 1280x720 720x1280 1920x1080 1080x1920
 [video4linux2,v4l2 @ 0x5806d6ef2f40] Compressed:        h264 :                H.264 : 1280x720 720x1280 1920x1080 1080x1920 3840x2160 2160x3840`
-assert.deepEqual(pickInputFormat(osmoList, '1920x1080'), { format: 'h264', size: '1920x1080' })
+assert.deepEqual(pickInputFormat(osmoList, '1920x1080'), { format: 'mjpeg', size: '1920x1080' })
+assert.deepEqual(pickInputFormat(osmoList, '3840x2160'), { format: 'h264', size: '3840x2160' })
 // a cheap webcam: MJPEG at 720p only, raw at 640x480 → MJPEG 720p, scaled up (and padded) in the filter
 const cheap = `[video4linux2,v4l2 @ 0x1] Raw       :     yuyv422 :           YUYV 4:2:2 : 640x480 320x240
 [video4linux2,v4l2 @ 0x1] Compressed:       mjpeg :          Motion-JPEG : 1280x720 640x480`

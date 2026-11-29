@@ -7,11 +7,10 @@
 //
 //   camera video (UVC, H.264) ──────────────────────────┐
 //   camera microphone (USB audio) ──────────────────────┤ ffmpeg: overlay → H.264 + AAC → RTMP
-//   Chromium renders the overlay page → a PNG on change ┘   (fed FEED_FPS times a second)
+//   Chromium renders the overlay page → a PNG on change ┘   (re-read FEED_FPS times a second)
 //
-// The scorebug comes in through a pipe: ffmpeg's image2 demuxer (-loop 1) never re-reads a picture
-// that changed on disk, so the latest picture is written to ffmpeg's stdin instead. Every input is
-// stamped with the wall clock and the camera goes through fps=, so a camera that slows down (dim
+// The scorebug is a PNG file the renderer replaces on every change; a movie= source inside ffmpeg's
+// filtergraph re-reads it (see ffmpegArgs for why not a pipe). Every input is stamped with the wall clock and the camera goes through fps=, so a camera that slows down (dim
 // light) gives a steady stream with repeated frames instead of a stalled one.
 //
 //   node streampi.js              the console + the stream (settings in STATE_DIR/settings.json)
@@ -66,6 +65,7 @@ const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a)
  */
 export function buildConfig(env = {}, saved = {}) {
   const cfg = { ...DEFAULTS, ...QUALITY[saved.quality === '720p' ? '720p' : '1080p'] }
+  cfg.SCOREBUG_PNG = path.join(env.STATE_DIR || os.tmpdir(), 'scorebug.png') // the renderer replaces it, ffmpeg re-reads it
   // A: the LedBox's own scorebug (over Tailscale unless the console names another page);
   // B: OpenVolley's online scorebug for a game number or scoreboard code, when A can't be reached
   cfg.OVERLAY_URL = saved.overlayUrl || LEDBOX_TAILNET
@@ -148,9 +148,11 @@ export function pickInputFormat(listText, want) {
     if (sizes.length) offers.set(m[2], sizes)
   }
   const raw = [...offers.keys()].filter((f) => !['h264', 'mjpeg', 'hevc'].includes(f))
-  for (const f of ['h264', 'mjpeg']) if (offers.get(f)?.includes(want)) return { format: f, size: want }
+  // MJPEG first: every frame stands alone. The Osmo's H.264 smeared players into blocks whenever a
+  // USB packet went missing (match 29.11); MJPEG then just skips one frame.
+  for (const f of ['mjpeg', 'h264']) if (offers.get(f)?.includes(want)) return { format: f, size: want }
   const wantW = Number(want.split('x')[0])
-  for (const f of ['h264', 'mjpeg', ...raw]) {
+  for (const f of ['mjpeg', 'h264', ...raw]) {
     const fit = (offers.get(f) || [])
       .map((sz) => sz.split('x').map(Number))
       .filter(([w, h]) => w >= h && w <= wantW)
@@ -214,8 +216,8 @@ export function overlayRegion(cfg) {
 }
 
 /**
- * ffmpeg's arguments. Input 0 = the camera (or a test pattern), 1 = its microphone (or silence),
- * 2 = the scorebug pictures on stdin (overlayRegion's part of the frame). Pure, so the selftest holds it.
+ * ffmpeg's arguments. Input 0 = the camera (or a test pattern), 1 = its microphone (or silence);
+ * the scorebug (overlayRegion's part of the frame) is read from cfg.SCOREBUG_PNG inside the filtergraph. Pure, so the selftest holds it.
  * @param {object} cfg  buildConfig's answer
  * @param {{ video: string, audioCard: string|null, pi4: boolean, input?: { format: string, size: string } | null }} hw
  *   video 'test' = test pattern; input = pickInputFormat's answer
@@ -247,15 +249,19 @@ export function ffmpegArgs(cfg, hw) {
   // microphone, or silence (YouTube warns about a stream without sound)
   if (hw.audioCard) args.push('-f', 'alsa', '-use_wallclock_as_timestamps', '1', '-thread_queue_size', '1024', '-i', `plughw:CARD=${hw.audioCard}`)
   else args.push('-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000')
-  // scorebug pictures on stdin, stamped when they arrive
-  args.push('-f', 'image2pipe', '-framerate', cfg.FEED_FPS, '-use_wallclock_as_timestamps', '1', '-thread_queue_size', '64', '-i', 'pipe:0')
+  // The scorebug: a source inside the filtergraph that re-reads the PNG file FEED_FPS times a second
+  // of video. Not a second ffmpeg input (a pipe): the overlay then held every camera frame until the
+  // next scorebug picture arrived, and ffmpeg 7 stalled the camera meanwhile (1080p fell to 5–16 fps
+  // on the Pi 5 with the CPU half idle, 29.11). f=image2 opens the file by name on every loop.
+  if (!/^[\w./-]+$/.test(cfg.SCOREBUG_PNG)) throw new Error(`scorebug path needs filtergraph escaping: ${cfg.SCOREBUG_PNG}`)
+  const bugSrc = `movie=${cfg.SCOREBUG_PNG}:f=image2:loop=0,setpts=N/(${Number(cfg.FEED_FPS)}*TB),format=rgba[bug]`
   // a camera that gives another size (or shape) than the stream: scaled to fit, black bars if needed
   const [w, h] = cfg.SIZE.split('x')
   const camScale = hw.video !== 'test' && !/^udp:/.test(hw.video) && input?.size !== cfg.SIZE
     ? `,scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2`
     : ''
   args.push('-filter_complex',
-    `[0:v]fps=${fps}${camScale}[cam];[2:v]format=rgba[bug];[cam][bug]overlay=${region.x}:${region.y}:eof_action=repeat:format=auto,format=yuv420p[v];${/^udp:/.test(hw.video) ? '[0:a]' : '[1:a]'}aresample=async=1000[a]`,
+    `${bugSrc};[0:v]fps=${fps}${camScale}[cam];[cam][bug]overlay=${region.x}:${region.y}:eof_action=repeat:format=auto,format=yuv420p[v];${/^udp:/.test(hw.video) ? '[0:a]' : '[1:a]'}aresample=async=1000[a]`,
     '-map', '[v]', '-map', '[a]')
   if (encoder === 'libx264') {
     args.push('-c:v', 'libx264', '-preset', cfg.X264_PRESET, '-tune', 'zerolatency', '-profile:v', 'high')
@@ -367,7 +373,13 @@ export function makeStreamer({ env = process.env, getSettings = () => ({}) } = {
         const capture = async () => {
           if (busy) { timer = setTimeout(capture, 100); return }
           busy = true
-          try { r.latest = await page.screenshot({ type: 'png', omitBackground: true, clip }) } catch { /* page navigating */ }
+          try {
+            const png = await page.screenshot({ type: 'png', omitBackground: true, clip })
+            // replaced in one step: ffmpeg never reads a half-written picture
+            await fs.promises.writeFile(`${r.cfg.SCOREBUG_PNG}.tmp`, png)
+            await fs.promises.rename(`${r.cfg.SCOREBUG_PNG}.tmp`, r.cfg.SCOREBUG_PNG)
+            r.latest = true
+          } catch { /* page navigating */ }
           busy = false
         }
         const changed = () => { clearTimeout(timer); timer = setTimeout(capture, 80) }
@@ -434,20 +446,22 @@ export function makeStreamer({ env = process.env, getSettings = () => ({}) } = {
     const args = ffmpegArgs(r.cfg, { video, audioCard, pi4: isPi4(), input })
     log(`stream: ${video}${audioCard ? ` + sound ${audioCard}` : ' (no sound card: silence)'} → ${maskOutput(r.cfg.OUTPUT)}`)
     Object.assign(status, { state: 'starting', detail: 'Connecting…' })
-    const ff = spawn(env.FFMPEG || 'ffmpeg', args, { stdio: ['pipe', 'pipe', 'pipe'] })
+    const ff = spawn(env.FFMPEG || 'ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] })
     r.ff = ff
-    let full = false
-    ff.stdin.on('drain', () => { full = false })
-    ff.stdin.on('error', () => { /* ffmpeg gone: the exit handler decides */ })
-    const feed = setInterval(() => {
-      if (r.latest && !full && ff.stdin.writable) full = !ff.stdin.write(r.latest)
-    }, 1000 / Number(r.cfg.FEED_FPS))
     let progress = {}
+    // Watchdog: a camera that stops sending leaves ffmpeg waiting forever while the page says live
+    // (29.11). No new frame for 10 s = kill it; the exit handler below starts it again.
+    let frames = -1
+    let lastNew = Date.now() + 10000 // 20 s for the first frame (camera + RTMP connect)
+    const watchdog = setInterval(() => {
+      if (Date.now() - lastNew > 10000) { log('stream: no new frame for 10 s, restarting ffmpeg'); ff.kill('SIGKILL') }
+    }, 2000)
     ff.stdout.on('data', (b) => {
       for (const line of b.toString().split('\n')) {
         const i = line.indexOf('=')
         if (i > 0) progress[line.slice(0, i).trim()] = line.slice(i + 1).trim()
         if (line.startsWith('progress=')) {
+          if (Number(progress.frame) > frames) { frames = Number(progress.frame); lastNew = Date.now() }
           Object.assign(status, { state: 'live', detail: '', fps: Number(progress.fps) || 0, bitrate: progress.bitrate, speed: progress.speed, dropped: Number(progress.drop_frames) || 0 })
           if (!status.since) { status.since = Date.now(); titleJob(r) }
           log(`stream: fps ${progress.fps} · ${progress.bitrate} · speed ${progress.speed} · dropped ${progress.drop_frames}`)
@@ -458,7 +472,7 @@ export function makeStreamer({ env = process.env, getSettings = () => ({}) } = {
     let tail = ''
     ff.stderr.on('data', (b) => { tail = (tail + b.toString()).slice(-2000) })
     ff.on('exit', (code) => {
-      clearInterval(feed)
+      clearInterval(watchdog)
       r.ff = null
       if (r.stop) return
       if (code === 0 && r.cfg.DURATION) { log('stream: done'); stop(); return }
