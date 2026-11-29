@@ -88,7 +88,8 @@ Free_WLAN_KTZH (Swisscom, SMS login page) is not supported yet.
   own scorebug, for every kind of match. Needs Tailscale on the Pi (`setup.sh --tailscale`) and
   internet on both boxes.
 - **B (backup): OpenVolley's online scorebug** for the game number or scoreboard code typed on the
-  page, used when A doesn't answer; the Pi checks every 2 minutes and goes back to A. Needs the
+  page, used when A doesn't answer at start. No automatic retry: tap **Connect score** on the page
+  to try the LedBox again (e.g. once it is switched on). Needs the
   scorer online, and OpenVolley PR #357 live.
 - A network cable to the LedBox (`http://192.168.5.1:8890/overlay`) still works, as an option.
 
