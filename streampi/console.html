@@ -77,6 +77,7 @@
       <button class="primary" id="start" type="button">Start stream</button>
       <button class="dark" id="stop" type="button">Stop</button>
     </div>
+    <button class="ghost" id="scoreRetry" type="button">Connect score (try the LedBox again)</button>
     <p class="msg" id="runMsg" role="status"></p>
   </section>
 
@@ -232,6 +233,7 @@
     poll()
   }
   $('stop').onclick = async () => { await api('/api/stop'); poll() }
+  $('scoreRetry').onclick = async () => { const r = await api('/api/overlay/retry'); $('runMsg').className = r.ok ? 'msg' : 'msg err'; $('runMsg').textContent = r.ok ? 'Trying the score page…' : (r.error || ''); poll() }
 
   const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
   const wifiMsg = (r, okText) => { $('wifiMsg').className = r.ok ? 'msg ok' : 'msg err'; $('wifiMsg').textContent = r.ok ? okText : (r.error || 'Did not work') }
@@ -289,7 +291,7 @@
       $('fCamera').textContent = s.camera === 'test' ? 'Test pattern' : /^udp:/.test(s.camera || '') ? 'GoPro' : s.camera ? 'Connected' : '–'
       $('fSound').textContent = s.sound || /^udp:/.test(s.camera || '') ? 'Camera microphone' : (s.state === 'stopped' ? '–' : 'Silence')
       const from = { ledbox: 'from the LedBox', openvolley: 'from OpenVolley (backup)' }[s.overlaySource] || ''
-      $('fOverlay').textContent = ({ on: 'Showing', loading: 'Loading…', unreachable: 'Not reachable', off: '–' }[s.overlay] || '–') + (from ? ` ${from}` : '')
+      $('fOverlay').textContent = ({ on: 'Showing', loading: 'Loading…', unreachable: 'Not reachable (press Connect score)', lost: 'Lost (press Connect score)', off: '–' }[s.overlay] || '–') + (from ? ` ${from}` : '')
       $('fTitle').textContent = s.title || (s.settings?.autoTitle ? (s.settings.ytConnected ? (s.state === 'stopped' ? 'set when live' : 'waiting for the game names…') : 'YouTube not connected') : 'off')
       if (s.ytFlow) { $('ytMsg').className = 'msg'; $('ytMsg').textContent = `Open ${s.ytFlow.url} and enter the code ${s.ytFlow.code}.` }
       else if (s.settings?.ytConnected && /code/.test($('ytMsg').textContent)) { $('ytMsg').className = 'msg ok'; $('ytMsg').textContent = 'YouTube connected.' }

@@ -339,7 +339,25 @@ export function makeStreamer({ env = process.env, getSettings = () => ({}) } = {
     const { chromium } = await import(env.PLAYWRIGHT_CORE || 'playwright-core')
     const [width, height] = r.cfg.SIZE.split('x').map(Number)
     const clip = overlayRegion(r.cfg)
+    // Starting Chromium costs a Pi a whole core for seconds: after the first start (which gives the
+    // see-through frame ffmpeg begins with), only start it again once a page answers a plain request.
+    const reachable = async (url) => {
+      if (!url) return false
+      try { await fetch(url, { signal: AbortSignal.timeout(4000) }); return true } catch { return false }
+    }
+    // No automatic retries (owner 29.11): one try at start, then only when the page's "Connect score"
+    // button asks (r.retryOverlay); the stream goes on without the scorebug meanwhile.
+    let first = true
     while (!r.stop) {
+      if (!first) {
+        status.overlay = status.overlay === 'on' ? 'lost' : 'unreachable'
+        await new Promise((res) => { r.retryOverlay = res })
+        r.retryOverlay = null
+        if (r.stop) break
+        status.overlay = 'loading'
+        if (!(await reachable(r.cfg.OVERLAY_URL)) && !(await reachable(r.cfg.FALLBACK_URL))) continue
+      }
+      first = false
       try {
         r.browser = await chromium.launch({ executablePath: r.cfg.CHROME_PATH || undefined, args: ['--disable-gpu', '--hide-scrollbars'] })
         const ctx = await r.browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 })
@@ -378,23 +396,22 @@ export function makeStreamer({ env = process.env, getSettings = () => ({}) } = {
         Object.assign(status, { overlay: 'on', overlaySource: source })
         log('overlay: showing', source === 'ledbox' ? r.cfg.OVERLAY_URL : r.cfg.FALLBACK_URL)
         const safety = setInterval(changed, 2000) // a change the observer cannot see (a CSS animation's end)
-        // on B, look for A every 2 minutes and go back to it (a restart of this loop) once it answers
-        const backToA = source === 'openvolley' ? setInterval(async () => {
-          try {
-            const a = await fetch(r.cfg.OVERLAY_URL, { signal: AbortSignal.timeout(4000) })
-            if (a.ok) { log('overlay: LedBox reachable again'); r.browser?.close().catch(() => {}) }
-          } catch { /* still away */ }
-        }, 120000) : null
         await new Promise((resolve) => r.browser.on('disconnected', resolve))
         clearInterval(safety)
-        clearInterval(backToA)
         r.page = null
       } catch (err) {
         if (!r.stop) { status.overlay = 'unreachable'; log('overlay:', err.message.split('\n')[0]) }
         try { await r.browser?.close() } catch { /* gone */ }
       }
-      if (!r.stop) await new Promise((res) => setTimeout(res, 5000))
     }
+  }
+
+  /** The page's "Connect score": try the LedBox (then OpenVolley) again, once. */
+  function retryOverlay() {
+    if (!run) return { ok: false, error: 'Start the stream first' }
+    if (status.overlay === 'on') { run.browser?.close().catch(() => {}); return { ok: true } } // reload it
+    if (run.retryOverlay) { run.retryOverlay(); return { ok: true } }
+    return { ok: false, error: 'Still trying' }
   }
 
   async function ffmpegLoop(r) {
@@ -510,7 +527,7 @@ export function makeStreamer({ env = process.env, getSettings = () => ({}) } = {
     log('stream: stopped')
   }
 
-  return { status, start, stop, running: () => !!run }
+  return { status, start, stop, retryOverlay, running: () => !!run }
 }
 
 // ── Wi-Fi (NetworkManager) ───────────────────────────────────────────────────────────────────
@@ -682,6 +699,7 @@ function main() {
     }
     if (url.pathname === '/api/start') return send(res, 200, await streamer.start(readSettings()))
     if (url.pathname === '/api/stop') { streamer.stop(); return send(res, 200, { ok: true }) }
+    if (url.pathname === '/api/overlay/retry') return send(res, 200, streamer.retryOverlay())
     if (url.pathname === '/api/pin') return send(res, 200, { ok: true }) // only checks the PIN
     if (url.pathname === '/api/youtube/connect') {
       const s = readSettings()
