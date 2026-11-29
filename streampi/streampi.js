@@ -452,7 +452,7 @@ export function makeStreamer({ env = process.env, getSettings = () => ({}) } = {
     // Watchdog: a camera that stops sending leaves ffmpeg waiting forever while the page says live
     // (29.11). No new frame for 10 s = kill it; the exit handler below starts it again.
     let frames = -1
-    let lastNew = Date.now() + 10000 // 20 s for the first frame (camera + RTMP connect)
+    let lastNew = Date.now() + 20000 // 30 s for the first frame: RTMP connect over mobile data took >20 s
     const watchdog = setInterval(() => {
       if (Date.now() - lastNew > 10000) { log('stream: no new frame for 10 s, restarting ffmpeg'); ff.kill('SIGKILL') }
     }, 2000)
