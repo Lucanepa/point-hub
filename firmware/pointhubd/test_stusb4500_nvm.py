@@ -57,9 +57,9 @@ class NvmTest(unittest.TestCase):
         got = nvm.patch(FACTORY)
         self.assertEqual(got[:3], FACTORY[:3])
         self.assertEqual(got[3].hex(), "001956aff7555f00")
-        self.assertEqual(got[4].hex(), "002d9021430058fb")
+        self.assertEqual(got[4].hex(), "002d9021430040fb")
         self.assertEqual(nvm.describe(got), "PDOs 3 | PDO1 5 V / 1.50 A | PDO2 9 V / 2.00 A | "
-                         "PDO3 20 V / 1.50 A | power_above_5v_only on | req_src_current on")
+                         "PDO3 20 V / 1.50 A | power_above_5v_only off | req_src_current off")
 
     def test_show_only_writes_nothing(self):
         chip = FakeChip()
@@ -73,6 +73,14 @@ class NvmTest(unittest.TestCase):
         self.assertEqual(chip.sectors, nvm.patch(FACTORY))
         self.assertEqual(nvm.program(nvm.Nvm(chip), write=True, out=lambda _: None), 0)
         self.assertEqual(chip.erases, 1)
+
+    def test_turns_both_flags_off_on_an_earlier_write(self):
+        chip = FakeChip(FACTORY)
+        old = [bytearray(x) for x in nvm.patch(FACTORY)]
+        old[4][6] |= 0x18  # what the first version wrote
+        chip.sectors = [bytes(x) for x in old]
+        self.assertEqual(nvm.program(nvm.Nvm(chip), write=True, out=lambda _: None), 0)
+        self.assertEqual(chip.sectors[4][6] & 0x18, 0)
 
     def test_dead_read_never_writes(self):
         chip = FakeChip([bytes(8)] * 5)

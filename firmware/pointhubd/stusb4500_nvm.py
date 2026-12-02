@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """Program the STUSB4500's NVM once, with the settings of docs/diy-panel/BUILD.md section 5.2:
 
-    power_above_5v_only on, PDO2 9 V / 2.0 A, PDO3 20 V / 1.5 A, req_src_current on
+    PDO2 9 V / 2.0 A, PDO3 20 V / 1.5 A, power_above_5v_only OFF, req_src_current OFF
+
+power_above_5v_only stays off (bench, 2 Dec 2026): with it on, the output switches 20 V straight into
+the RSD-60G-5's empty input, the inrush trips the charger (Anker 725) and the contract drops. Off, the
+output closes at 5 V, the input charges gently and then steps up to 20 V. A 5 V-only source still
+leaves the box dark: the RSD-60G-5 needs 9 V. req_src_current stays off too (the PDO currents rule).
 
     stusb4500_nvm.py           show what the chip holds now and what a write would change
     stusb4500_nvm.py --write   write it, read it back, compare
@@ -46,7 +51,7 @@ def patch(sectors):
     s[4][1] = v2 >> 2
     s[4][2] = v3 & 0xFF
     s[4][3] = (s[4][3] & 0xFC) | (v3 >> 8)
-    s[4][6] |= 0x08 | 0x10                                # power_above_5v_only, req_src_current
+    s[4][6] &= ~0x18 & 0xFF                               # power_above_5v_only off, req_src_current off
     return [bytes(x) for x in s]
 
 
