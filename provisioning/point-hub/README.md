@@ -74,7 +74,7 @@ bench 08.11 over the Waveshare 10.1" DSI screen; `pointhub-screen` still runs ei
 
 ## Still open
 
-- **STUSB4500 NVM** (`power_above_5v_only`, the PDOs, BUILD.md section 5.2) is not programmed by anything
+- **STUSB4500 NVM** (the PDOs, BUILD.md section 5.2; `firmware/pointhubd/stusb4500_nvm.py`) is not programmed by anything
   here. It has limited write cycles and a wrong write is hard to undo, so it waits for the real chip.
 - **Live match on read-only root:** run the soak test (2 h at the power cap) with it on.
 - **Updating a board** with a read-only root means turning it off first (see `enable-readonly-root.sh`).

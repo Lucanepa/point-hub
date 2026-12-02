@@ -752,7 +752,7 @@ export function step19() {
   b += chip(150, y1 + 134, 80, 32, 'tablet charger', 'PD 65 W') + path(`M244 ${y1 + 150} L230 ${y1 + 150}`, 'wr thin2');
   b += path(`M150 ${y1 + 150} L110 ${y1 + 150}`, 'wd') + chip(50, y1 + 136, 60, 28, 'USB-C hub') + txt(80, y1 + 180, '→ DATA + Pi network', 'tt');
   b += ok(40, 24, 11) + txt(58, 29, 'red = +, black = −, a ferrule on every end; −Vin joined to −V (shared ground)', 'tl', 'start');
-  b += no(40, 296, 11) + txt(58, 300, 'never swap + and −; STUSB4500 set to “output only above 5 V”', 'tl', 'start');
+  b += no(40, 296, 11) + txt(58, 300, 'never swap + and −; program the STUSB4500 first (BUILD.md 5.2)', 'tl', 'start');
   return svg(640, 316, b, 'Power path: USB-C POWER, surge diode, USB-C power board, input current sensor, 5 A fuse, converter, output current sensor, fuse box; tablet charger off the fused input through 3 A');
 }
 

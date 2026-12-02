@@ -524,7 +524,7 @@ POWER socket from a USB-C PD charger (or a PD power bank) and is fused before it
 ```mermaid
 graph LR
   CH["USB-C PD charger<br/>18–100 W"] -->|POWER socket| TVS["TVS P6KE27A<br/>at the receptacle"]
-  TVS --> O["STUSB4500<br/>output on only above 5 V"]
+  TVS --> O["STUSB4500<br/>9 V or 20 V contract"]
   O --> F5["5 A input fuse"]
   F5 --> INI["INA226 0x41<br/>input"]
   INI -->|"1 mm²"| N["RSD-60G-5<br/>9–36 V to 5 V, 12 A"]
@@ -582,10 +582,10 @@ graph LR
 
 | Setting | Value | Why |
 |---|---|---|
-| `power_above_5v_only` | **on** | the output stays off until a ≥ 9 V contract exists: a 5 V-only source (USB-A, a plain 5 V port) leaves the box **completely off** instead of half-booting the Pi, and the converter never sees 5 V |
+| `power_above_5v_only` | **off** | with it on, the output switches 20 V straight into the converter's empty input and the inrush trips the charger (Anker 725, bench 2 Dec 2026): the contract drops and the box stays dark. Off, the output closes at 5 V, the input charges gently, then steps up to the contract. A 5 V-only source still leaves the box dark: the RSD-60G-5 needs 9 V |
 | PDO2 | **9 V / 2.0 A** | 18–27 W chargers land here |
 | PDO3 | **20 V / 1.5 A** | a 30 W charger lands on 20 V/1.5 A instead of 9 V |
-| `req_src_current` | **on** | request the charger's full current at the matched voltage, so a 65 W charger gives 20 V/3 A or more |
+| `req_src_current` | **off** | the chip asks for the PDO currents above (20 V / 1.5 A); the converter takes at most 60 W, so raise PDO3's current if that is ever too little |
 
 The NVM has limited write cycles: program it once, on the bench. The Pi reads the negotiated
 contract from `RDO_STATUS` (register `0x91`) every 1–2 s over I²C and turns it into the LED budget
