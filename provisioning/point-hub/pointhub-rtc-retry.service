@@ -1,0 +1,15 @@
+[Unit]
+Description=Point Hub: bind the DS3231 if its boot probe failed, then set the clock from it
+# With an SHT40 on the hub the DS3231 sometimes NACKs the kernel's probe at ~3.5 s (rtc-ds1307
+# error -121, mini, 3 Dec 2026): no /dev/rtc0, so the clock was not set before the network.
+DefaultDependencies=no
+After=systemd-modules-load.service
+Before=time-sync.target sysinit.target
+ConditionPathExists=!/dev/rtc0
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c "for i in 1 2 3 4 5 6 7 8 9 10; do [ -e /dev/rtc0 ] && break; echo 0-0068 > /sys/bus/i2c/drivers/rtc-ds1307/bind 2>/dev/null; sleep 1; done; [ -e /dev/rtc0 ] && /usr/sbin/hwclock --hctosys -f /dev/rtc0"
+
+[Install]
+WantedBy=sysinit.target

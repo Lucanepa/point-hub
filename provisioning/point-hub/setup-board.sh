@@ -19,7 +19,7 @@ echo "== packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y python3-pil i2c-tools build-essential curl rsync dnsmasq iptables \
-  labwc squeekboard wlr-randr chromium libglib2.0-bin dbus swaybg plymouth
+  labwc squeekboard wlr-randr chromium libglib2.0-bin dbus swaybg plymouth util-linux-extra
 # The eScoresheet runs natively on the screen. The arm64 .deb is a workflow artifact, not on APT: put
 # it in the repo folder before this script, or install it later.
 for deb in "$REPO"/openvolley-escoresheet_*_arm64.deb; do
@@ -214,12 +214,12 @@ install -m 0755 "$REPO/provisioning/ledbox-buffer-tmpfs.sh" /usr/local/sbin/ledb
 echo "== services"
 for u in pointhubd.service pointhub-led.service pointhub-openscore.service pointhub-screen.service \
          pointhub-screen.path pointhub-screen-restart.service pointhub-shutdown-light.service \
-         pointhub-backup-stick@.service; do
+         pointhub-backup-stick@.service pointhub-rtc-retry.service; do
   install -m 0644 "$HERE/$u" "/etc/systemd/system/$u"
 done
 systemctl daemon-reload
 systemctl enable pointhubd pointhub-led pointhub-openscore ledbox-bridge pointhub-screen pointhub-screen.path \
-  pointhub-shutdown-light ledbox-lan-guard ledbox-buffer-tmpfs
+  pointhub-shutdown-light ledbox-lan-guard ledbox-buffer-tmpfs pointhub-rtc-retry
 
 cat <<DONE
 
