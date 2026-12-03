@@ -161,6 +161,6 @@ assert.equal(goproAddress({ wlan0: [{ family: 'IPv4', address: '10.0.0.148' }] }
 const g = ffmpegArgs(cfg, { video: GOPRO_UDP, audioCard: null, pi4: false, input: null }).join(' ')
 assert.match(g, /-use_wallclock_as_timestamps 1 -i udp:\/\/@0\.0\.0\.0:8554/)
 assert.match(g, /\[0:a\]aresample/)
-assert.ok(!g.includes('scale='))
+assert.match(g, /fps=30,scale=1920:1080:force_original_aspect_ratio=decrease/, 'GoPro picture fitted to the stream size, so the scorebug keeps its proportion')
 
 console.log('streampi selftest: ok')

@@ -188,6 +188,9 @@ async function startGoPro(cfg) {
   if (!cam) return false
   try {
     const res = GOPRO_RES[cfg.SIZE] || 12
+    // a webcam already running keeps its old resolution (it stayed 720p on a 1080p stream, 02.12)
+    await fetch(`http://${cam}:8080/gopro/webcam/stop`, { signal: AbortSignal.timeout(4000) }).catch(() => {})
+    await new Promise((r) => setTimeout(r, 1500))
     const r = await fetch(`http://${cam}:8080/gopro/webcam/start?res=${res}&fov=4`, { signal: AbortSignal.timeout(8000) })
     return r.ok
   } catch { return false }
@@ -257,7 +260,9 @@ export function ffmpegArgs(cfg, hw) {
   const bugSrc = `movie=${cfg.SCOREBUG_PNG}:f=image2:loop=0,setpts=N/(${Number(cfg.FEED_FPS)}*TB),format=rgba[bug]`
   // a camera that gives another size (or shape) than the stream: scaled to fit, black bars if needed
   const [w, h] = cfg.SIZE.split('x')
-  const camScale = hw.video !== 'test' && !/^udp:/.test(hw.video) && input?.size !== cfg.SIZE
+  // the GoPro's size is only known once it streams: always fitted (a no-op when it already matches),
+  // or the scorebug, drawn for cfg.SIZE, came out 1.5× too big on its 720p picture (02.12)
+  const camScale = hw.video !== 'test' && input?.size !== cfg.SIZE
     ? `,scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2`
     : ''
   args.push('-filter_complex',
@@ -457,6 +462,7 @@ export function makeStreamer({ env = process.env, getSettings = () => ({}) } = {
       if (Date.now() - lastNew > 10000) { log('stream: no new frame for 10 s, restarting ffmpeg'); ff.kill('SIGKILL') }
     }, 2000)
     ff.stdout.on('data', (b) => {
+      if (r.stop) return // ffmpeg's last report after Stop must not set the page back to "live"
       for (const line of b.toString().split('\n')) {
         const i = line.indexOf('=')
         if (i > 0) progress[line.slice(0, i).trim()] = line.slice(i + 1).trim()
