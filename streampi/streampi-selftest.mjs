@@ -163,6 +163,10 @@ assert.match(g, /-use_wallclock_as_timestamps 1 -i udp:\/\/@0\.0\.0\.0:8554/)
 assert.match(g, /\[0:a\]aresample/)
 assert.match(g, /fps=30,scale=1920:1080:force_original_aspect_ratio=decrease/, 'GoPro picture fitted to the stream size, so the scorebug keeps its proportion')
 
+// the LedBox over Tailscale has the cable address as its backup; a page typed in by hand has none
+assert.equal(buildConfig({}, {}).CABLE_URL, 'http://192.168.5.1:8890/overlay')
+assert.equal(buildConfig({}, { overlayUrl: 'http://example.test/overlay' }).CABLE_URL, '')
+
 // console password: letters, digits and symbols (it travels in a header: printable ASCII only)
 assert.ok(CONSOLE_PASS_RE.test('2468') && CONSOLE_PASS_RE.test('@Club_stream-2026!'))
 assert.ok(!CONSOLE_PASS_RE.test('123') && !CONSOLE_PASS_RE.test('pass\nword') && !CONSOLE_PASS_RE.test('pässword'))

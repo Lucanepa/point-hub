@@ -47,6 +47,16 @@
   /* access screen: until the password is right, only the header and the password card show */
   body.locked main > :not(header):not(#lock), body.locked #pill, body.locked #logout { display: none !important; }
   body:not(.locked) #lock { display: none; }
+  .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; background: #e7e5e4; border-radius: 12px; padding: 4px; }
+  .tabs button { min-height: 40px; background: transparent; color: var(--muted); border-radius: 9px; padding: 0 8px; }
+  .tabs button[aria-selected="true"] { background: #fff; color: var(--fg); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
+  .card > .primary, .card > .dark, .wide { width: 100%; flex: none; }
+  .list { display: flex; flex-direction: column; }
+  .net { padding: 10px 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+  .net:first-child { border-top: 0; padding-top: 0; }
+  .net .name { font-weight: 600; overflow-wrap: anywhere; }
+  .net .name small { font-weight: 500; color: var(--ok); }
+  .net .row button { flex: 1; }
   .link { background: none; border: 0; padding: 0; font-size: 13px; color: var(--muted); text-decoration: underline; cursor: pointer; width: auto; }
 </style>
 </head>
@@ -54,8 +64,10 @@
 <main>
   <header>
     <h1>Stream Pi</h1>
-    <span class="pill" id="pill" data-state="stopped">Stopped</span>
-    <button class="link" id="logout" type="button">Lock</button>
+    <div class="row" style="align-items:center;gap:12px">
+      <span class="pill" id="pill" data-state="stopped">Stopped</span>
+      <button class="link" id="logout" type="button">Lock</button>
+    </div>
   </header>
 
   <form class="card" id="lock">
@@ -65,56 +77,86 @@
     <p class="msg" id="lockMsg" role="status"></p>
   </form>
 
-  <section class="card" aria-live="polite">
+  <nav class="tabs" role="tablist" aria-label="Sections">
+    <button type="button" role="tab" data-tab="stream" aria-selected="true">Stream</button>
+    <button type="button" role="tab" data-tab="wifi" aria-selected="false">Wi-Fi</button>
+    <button type="button" role="tab" data-tab="adv" aria-selected="false">Advanced</button>
+  </nav>
+
+  <!-- STREAM -->
+  <section class="card" data-panel="stream" aria-live="polite">
     <p class="eyebrow">Stream</p>
     <p class="big" id="state">Stopped</p>
     <p class="detail" id="detail"></p>
     <dl class="facts">
       <dt>Camera</dt><dd id="fCamera">–</dd>
       <dt>Sound</dt><dd id="fSound">–</dd>
-      <dt>Score overlay</dt><dd id="fOverlay">–</dd>
-      <dt>YouTube title</dt><dd id="fTitle">–</dd>
+      <dt>Score</dt><dd id="fOverlay">–</dd>
       <dt>Picture</dt><dd id="fRate">–</dd>
       <dt>Live for</dt><dd id="fSince">–</dd>
+      <dt>YouTube title</dt><dd id="fTitle">–</dd>
       <dt>Sending to</dt><dd id="fOut">–</dd>
     </dl>
-    <div class="row">
-      <button class="primary" id="start" type="button">Start stream</button>
-      <button class="dark" id="stop" type="button">Stop</button>
-    </div>
-    <button class="ghost" id="scoreRetry" type="button">Connect score (try the LedBox again)</button>
+  </section>
+  <section class="card" data-panel="stream">
+    <button class="primary" id="start" type="button">Start stream</button>
+    <button class="dark" id="stop" type="button">Stop stream</button>
+    <button class="ghost wide" id="scoreRetry" type="button">Connect score (LedBox)</button>
     <p class="msg" id="runMsg" role="status"></p>
   </section>
+  <section class="card" data-panel="stream">
+    <label for="quality">Quality
+      <select id="quality">
+        <option value="1080p">1080p · 4.5 Mbit/s upload</option>
+        <option value="720p">720p · 2.5 Mbit/s (safe)</option>
+      </select>
+    </label>
+    <label class="check" for="autoTitle"><input id="autoTitle" type="checkbox"> Name the YouTube broadcast after the game</label>
+    <button class="ghost wide" type="button" id="ytConnect">Connect YouTube</button>
+    <button class="ghost wide" type="button" id="ytDisconnect">Disconnect YouTube</button>
+    <p class="msg" id="ytMsg" role="status"></p>
+    <p class="msg" id="quickMsg" role="status"></p>
+  </section>
 
-  <section class="card">
-    <p class="eyebrow">Wi-Fi</p>
+  <!-- WI-FI -->
+  <section class="card" data-panel="wifi" hidden>
+    <p class="eyebrow">Now</p>
     <p class="big" style="font-size:18px" id="wifiNow">–</p>
-    <p class="detail" style="font-size:13px">Saved networks, best first. The Pi moves up to a better one in range by itself, but never during a stream.</p>
-    <div id="wifiSaved" style="display:flex;flex-direction:column;gap:8px"></div>
-    <p class="eyebrow" style="margin-top:6px">Join a network</p>
-    <div class="row">
-      <select id="wifiSsid" aria-label="Network" style="flex:1"><option value="">Press Scan…</option></select>
-      <button class="ghost" type="button" id="wifiScan">Scan</button>
-    </div>
+    <p class="detail" style="font-size:13px">A network cable (LAN socket) always wins over Wi-Fi.</p>
+  </section>
+  <section class="card" data-panel="wifi" hidden>
+    <p class="eyebrow">Saved networks, best first</p>
+    <p class="detail" style="font-size:13px">The Pi moves to a better saved network in range by itself, but never during a stream.</p>
+    <div id="wifiSaved" class="list"></div>
+  </section>
+  <section class="card" data-panel="wifi" hidden>
+    <p class="eyebrow">Join a network</p>
+    <button class="ghost wide" type="button" id="wifiScan">Scan for networks</button>
+    <label for="wifiSsid">Network<select id="wifiSsid"><option value="">Press Scan…</option></select></label>
     <label for="wifiPw">Password (empty for an open network)<input id="wifiPw" type="password" autocomplete="off"></label>
     <button class="dark" type="button" id="wifiJoin">Join</button>
     <p class="msg" id="wifiMsg" role="status"></p>
   </section>
+  <section class="card" data-panel="wifi" hidden>
+    <p class="eyebrow">Wi-Fi with a login page (Free_WLAN_KTZH, hotels…)</p>
+    <p class="detail" style="font-size:13px">The Pi has no screen for a login page. Use the travel router (GL.iNet): let it join that Wi-Fi, connect your phone to the router, and do the login (SMS code) on your phone. The router and the Pi are then online. The Pi joins the router's own Wi-Fi by itself.</p>
+  </section>
 
-  <form class="card" id="form">
-    <p class="eyebrow">Settings</p>
-    <label for="overlayUrl">Score overlay address
+  <!-- ADVANCED -->
+  <form class="card" id="form" data-panel="adv" hidden>
+    <p class="eyebrow">Score</p>
+    <label for="overlayUrl">Score page address
       <input id="overlayUrl" type="url" placeholder="http://ledbox-c0270:8890/overlay" autocomplete="off">
-      <span class="hint">Empty = the hall LedBox over Tailscale.</span>
+      <span class="hint">Empty = the hall LedBox over Tailscale, then over the network cable (192.168.5.1).</span>
     </label>
-    <div class="row">
-      <button class="ghost" type="button" data-fill="http://ledbox-c0270:8890/overlay">LedBox (Tailscale)</button>
-      <button class="ghost" type="button" data-fill="http://192.168.5.1:8890/overlay">LedBox (cable)</button>
-    </div>
+    <button class="ghost wide" type="button" data-fill="">LedBox (Tailscale, then cable)</button>
+    <button class="ghost wide" type="button" data-fill="http://192.168.5.1:8890/overlay">LedBox (cable only)</button>
     <label for="ovGame">Backup: OpenVolley game number or scoreboard code
-      <input id="ovGame" type="text" inputmode="text" autocomplete="off" placeholder="e.g. 12345 or ABCD-2345">
-      <span class="hint">Used when the LedBox can't be reached (the scorer must be online). Leave empty for no backup.</span>
+      <input id="ovGame" type="text" autocomplete="off" placeholder="e.g. 12345 or ABCD-2345">
+      <span class="hint">Used when the LedBox can't be reached (the scorer must be online).</span>
     </label>
+
+    <p class="eyebrow" style="margin-top:8px">Destination</p>
     <label for="platform">Send to
       <select id="platform">
         <option value="youtube">YouTube</option>
@@ -130,34 +172,25 @@
       <input id="streamKey" type="password" autocomplete="off">
       <span class="hint" id="keyHint">From YouTube Studio ▸ Go live ▸ Stream. Never shown again once saved.</span>
     </label>
-    <label for="quality">Quality
-      <select id="quality">
-        <option value="1080p">1080p (about 4.5 Mbit/s upload)</option>
-        <option value="720p">720p (about 2.5 Mbit/s upload)</option>
-      </select>
-    </label>
-    <label for="source">Picture
+
+    <p class="eyebrow" style="margin-top:8px">Picture</p>
+    <label for="source">Source
       <select id="source">
         <option value="camera">Camera</option>
         <option value="test">Test pattern (no camera)</option>
       </select>
     </label>
     <label class="check" for="autostart"><input id="autostart" type="checkbox"> Start by itself after a power cut</label>
-    <p class="eyebrow" style="margin-top:6px">YouTube title</p>
-    <label class="check" for="autoTitle"><input id="autoTitle" type="checkbox"> Name the YouTube broadcast after the game (e.g. "KSCW H1 – Volley Zürich · 28.11.2026")</label>
-    <label for="ytClientId">Google client ID
-      <input id="ytClientId" type="text" autocomplete="off">
-    </label>
+
+    <p class="eyebrow" style="margin-top:8px">Google (YouTube title)</p>
+    <p class="detail" style="font-size:13px" id="ytBuiltInNote">Leave empty to use the club's built-in Google client.</p>
+    <label for="ytClientId">Google client ID<input id="ytClientId" type="text" autocomplete="off"></label>
     <label for="ytClientSecret">Google client secret
       <input id="ytClientSecret" type="password" autocomplete="off">
-      <span class="hint" id="ytHint">From the club's Google Cloud project (OAuth client "TVs and Limited Input devices"). Never shown again once saved.</span>
+      <span class="hint">OAuth client of type "TVs and Limited Input devices". Never shown again once saved.</span>
     </label>
-    <div class="row">
-      <button class="ghost" type="button" id="ytConnect">Connect YouTube</button>
-      <button class="ghost" type="button" id="ytDisconnect">Disconnect</button>
-    </div>
-    <p class="msg" id="ytMsg" role="status"></p>
-    <button class="dark" type="submit">Save settings</button>
+
+    <button class="dark" type="submit">Save</button>
     <p class="msg" id="formMsg" role="status"></p>
   </form>
 </main>
@@ -204,6 +237,18 @@
   }
   $('logout').onclick = () => { pin = ''; lock('') }
 
+  // tabs (remembered on this phone)
+  function showTab(name) {
+    document.querySelectorAll('[data-panel]').forEach((el) => { el.hidden = el.dataset.panel !== name })
+    document.querySelectorAll('[data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === name)))
+    try { localStorage.setItem('streampi-tab', name) } catch { /* private window */ }
+    if (name === 'wifi' && !document.body.classList.contains('locked')) loadWifi()
+  }
+  document.querySelectorAll('[data-tab]').forEach((b) => { b.onclick = () => showTab(b.dataset.tab) })
+  let firstTab = 'stream'
+  try { firstTab = localStorage.getItem('streampi-tab') || 'stream' } catch { /* private window */ }
+  showTab(['stream', 'wifi', 'adv'].includes(firstTab) ? firstTab : 'stream')
+
   const formValues = () => ({
     overlayUrl: $('overlayUrl').value.trim(),
     ovGame: $('ovGame').value.trim(),
@@ -230,22 +275,27 @@
     $('autostart').checked = !!s.autostart
     $('streamKey').placeholder = s.streamKeySet ? 'Saved (leave empty to keep it)' : ''
     $('serverRow').hidden = $('platform').value !== 'other'
+    $('ytBuiltInNote').textContent = s.ytBuiltIn
+      ? "The club's Google client is built in: just press Connect YouTube on the Stream tab. Fill these in only to use another one."
+      : 'No built-in Google client on this Pi yet: enter one here (see the README), then Connect YouTube on the Stream tab.'
   }
   $('platform').onchange = () => { $('serverRow').hidden = $('platform').value !== 'other' }
   document.querySelectorAll('[data-fill]').forEach((b) => { b.onclick = () => { $('overlayUrl').value = b.dataset.fill; $('overlayUrl').focus() } })
 
-  async function save() {
+  async function save(msg = 'formMsg') {
     const r = await api('/api/settings', formValues())
-    $('formMsg').textContent = r.ok ? 'Saved.' : (r.error || 'Could not save')
-    $('formMsg').className = r.ok ? 'msg ok' : 'msg err'
+    $(msg).textContent = r.ok ? 'Saved.' : (r.error || 'Could not save')
+    $(msg).className = r.ok ? 'msg ok' : 'msg err'
     if (r.ok) { $('streamKey').value = ''; $('ytClientSecret').value = ''; fill(r.settings) }
     return r.ok
   }
   $('form').onsubmit = (e) => { e.preventDefault(); save() }
+  $('quality').onchange = () => save('quickMsg')
+  $('autoTitle').onchange = () => save('quickMsg')
   $('start').onclick = async () => {
     $('start').disabled = true
     $('runMsg').textContent = ''
-    if (await save()) {
+    if (await save('runMsg')) {
       const r = await api('/api/start')
       $('runMsg').textContent = r.ok ? '' : (r.error || 'Could not start')
       $('runMsg').className = 'msg err'
@@ -262,11 +312,13 @@
     try {
       const w = await get('/api/wifi')
       $('wifiNow').textContent = w.current ? `On ${w.current.ssid} · signal ${w.current.signal}%` : (w.error ? 'Wi-Fi not available here' : 'Not connected')
-      $('wifiSaved').innerHTML = (w.saved || []).map((n, i) => `<div class="row" style="align-items:center">
-        <span style="flex:1;min-width:0;overflow-wrap:anywhere">${i + 1}. ${esc(n.ssid || n.name)}${w.current && w.current.ssid === n.ssid ? ' <b>(connected)</b>' : ''}</span>
-        <button class="ghost" type="button" data-wifi="up" data-name="${esc(n.name)}">Connect</button>
-        ${i ? `<button class="ghost" type="button" data-wifi="moveup" data-name="${esc(n.name)}" aria-label="Move ${esc(n.ssid)} up" title="Move up">↑</button>` : ''}
-        <button class="ghost" type="button" data-wifi="forget" data-name="${esc(n.name)}">Forget</button></div>`).join('')
+      $('wifiSaved').innerHTML = (w.saved || []).map((n, i) => `<div class="net">
+        <span class="name">${i + 1}. ${esc(n.ssid || n.name)}${w.current && w.current.ssid === n.ssid ? ' <small>· connected</small>' : ''}</span>
+        <div class="row">
+          <button class="ghost" type="button" data-wifi="up" data-name="${esc(n.name)}">Connect</button>
+          ${i ? `<button class="ghost" type="button" data-wifi="moveup" data-name="${esc(n.name)}" aria-label="Move ${esc(n.ssid)} up">Move up</button>` : ''}
+          <button class="ghost" type="button" data-wifi="forget" data-name="${esc(n.name)}">Forget</button>
+        </div></div>`).join('') || '<p class="detail">No saved networks.</p>'
     } catch (e) { if (e.message !== 'locked') $('wifiNow').textContent = 'The Stream Pi does not answer.' }
   }
   $('wifiSaved').onclick = async (e) => {
@@ -292,7 +344,7 @@
     loadWifi()
   }
   $('ytConnect').onclick = async () => {
-    if (!(await save())) return
+    if (!(await save('ytMsg'))) return
     const r = await api('/api/youtube/connect')
     $('ytMsg').className = r.ok ? 'msg' : 'msg err'
     $('ytMsg').textContent = r.ok ? `Open ${r.url} on your phone and enter the code ${r.code}, with the club's Google account.` : (r.error || 'Could not start')

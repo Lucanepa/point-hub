@@ -75,6 +75,8 @@ export function buildConfig(env = {}, saved = {}) {
   cfg.OVERLAY_URL = saved.overlayUrl || LEDBOX_TAILNET
   const game = String(saved.ovGame || '').replace(/[^A-Za-z0-9]/g, '')
   cfg.FALLBACK_URL = game ? `${OV_BOARD}?overlay#${game}` : ''
+  // the LedBox over Tailscale (the default) has the network cable as its own backup, before OpenVolley
+  cfg.CABLE_URL = cfg.OVERLAY_URL === LEDBOX_TAILNET ? LEDBOX_OVERLAY : ''
   const server = saved.platform === 'other' ? (saved.server || '') : (PLATFORMS[saved.platform] || PLATFORMS.youtube)
   cfg.OUTPUT = server && saved.streamKey ? `${server.replace(/\/+$/, '')}/${saved.streamKey}` : (saved.platform === 'other' ? server : '')
   if (saved.source === 'test') cfg.VIDEO_DEVICE = 'test'
@@ -370,7 +372,7 @@ export function makeStreamer({ env = process.env, getSettings = () => ({}) } = {
         r.retryOverlay = null
         if (r.stop) break
         status.overlay = 'loading'
-        if (!(await reachable(r.cfg.OVERLAY_URL)) && !(await reachable(r.cfg.FALLBACK_URL))) continue
+        if (!(await reachable(r.cfg.OVERLAY_URL)) && !(await reachable(r.cfg.CABLE_URL)) && !(await reachable(r.cfg.FALLBACK_URL))) continue
       }
       first = false
       try {
@@ -397,25 +399,36 @@ export function makeStreamer({ env = process.env, getSettings = () => ({}) } = {
           new MutationObserver(() => window.__streampiChanged?.()).observe(document, { subtree: true, childList: true, characterData: true, attributes: true })
         })
         await capture() // about:blank: a see-through frame of the right size before the page answers
-        // A (the LedBox) first; B (OpenVolley) only when A doesn't answer
-        let source = 'ledbox'
-        try {
-          await page.goto(r.cfg.OVERLAY_URL, { waitUntil: 'load', timeout: 15000 })
-        } catch (err) {
-          if (!r.cfg.FALLBACK_URL) throw err
-          log('overlay: LedBox not reachable, using OpenVolley:', err.message.split('\n')[0])
-          source = 'openvolley'
-          // a fresh tab: the failed one is still busy loading Chromium's own error page
-          const failed = page
-          page = await ctx.newPage()
-          await failed.close().catch(() => {})
-          await page.goto(r.cfg.FALLBACK_URL, { waitUntil: 'load', timeout: 15000 })
+        // The LedBox over Tailscale first, then the LedBox over the network cable, then OpenVolley
+        const tries = [[r.cfg.OVERLAY_URL, 'ledbox'], [r.cfg.CABLE_URL, 'ledbox'], [r.cfg.FALLBACK_URL, 'openvolley']].filter(([u]) => u)
+        let source = null
+        let used = null
+        let lastErr = null
+        for (const [i, [url, src]] of tries.entries()) {
+          if (i > 0) {
+            if (!(await reachable(url))) continue
+            // a fresh tab: the failed one is still busy loading Chromium's own error page
+            const failed = page
+            page = await ctx.newPage()
+            await failed.close().catch(() => {})
+          }
+          try {
+            await page.goto(url, { waitUntil: 'load', timeout: 15000 })
+            source = src
+            used = url
+            break
+          } catch (err) {
+            lastErr = err
+            log(`overlay: ${url} did not answer:`, err.message.split('\n')[0])
+          }
         }
+        if (!source) throw lastErr || new Error('no score page answered')
+        r.overlayUsed = used
         r.page = page
         r.source = source
         await capture()
         Object.assign(status, { overlay: 'on', overlaySource: source })
-        log('overlay: showing', source === 'ledbox' ? r.cfg.OVERLAY_URL : r.cfg.FALLBACK_URL)
+        log('overlay: showing', used)
         const safety = setInterval(changed, 2000) // a change the observer cannot see (a CSS animation's end)
         await new Promise((resolve) => r.browser.on('disconnected', resolve))
         clearInterval(safety)
@@ -496,7 +509,7 @@ export function makeStreamer({ env = process.env, getSettings = () => ({}) } = {
   // The team names of the game on screen: the LedBox's JSON (A) or OpenVolley's scorebug page (B).
   async function gameNames(r) {
     if (r.source === 'ledbox') {
-      const j = await (await fetch(new URL('/api/overlay.json', r.cfg.OVERLAY_URL), { signal: AbortSignal.timeout(4000) })).json()
+      const j = await (await fetch(new URL('/api/overlay.json', r.overlayUsed || r.cfg.OVERLAY_URL), { signal: AbortSignal.timeout(4000) })).json()
       return j.status === 'idle' ? [] : [j.team_a_name, j.team_b_name]
     }
     if (r.source === 'openvolley' && r.page) {
@@ -681,8 +694,21 @@ function main() {
     return
   }
 
-  const readSettings = () => { try { return JSON.parse(fs.readFileSync(settingsFile, 'utf8')) } catch { return {} } }
-  const writeSettings = (s) => {
+  // Plug and play for the YouTube title: STATE_DIR/youtube.json ({ "clientId", "clientSecret" }, the
+  // club's OAuth client, put there once at setup) fills in what the page left empty.
+  const ytBuiltIn = () => { try { return JSON.parse(fs.readFileSync(path.join(stateDir, 'youtube.json'), 'utf8')) } catch { return {} } }
+  const readSettings = () => {
+    let s = {}
+    try { s = JSON.parse(fs.readFileSync(settingsFile, 'utf8')) } catch { /* none yet */ }
+    const d = ytBuiltIn()
+    return { ...s, ytClientId: s.ytClientId || d.clientId || '', ytClientSecret: s.ytClientSecret || d.clientSecret || '', ytBuiltIn: !!(d.clientId && d.clientSecret) }
+  }
+  const writeSettings = (next) => {
+    // the built-in YouTube client stays in youtube.json, not copied into settings.json
+    const d = ytBuiltIn()
+    const s = { ...next, ytBuiltIn: undefined }
+    if (s.ytClientId === d.clientId) s.ytClientId = ''
+    if (s.ytClientSecret === d.clientSecret) s.ytClientSecret = ''
     fs.writeFileSync(`${settingsFile}.tmp`, JSON.stringify(s, null, 2), { mode: 0o600 })
     fs.renameSync(`${settingsFile}.tmp`, settingsFile)
   }
