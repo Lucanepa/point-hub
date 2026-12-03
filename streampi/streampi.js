@@ -592,6 +592,14 @@ export function bestNetwork(saved, visible, current) {
 const nm = (args) => new Promise((resolve, reject) => {
   execFile('nmcli', args, { timeout: 45000 }, (err, stdout, stderr) => (err ? reject(new Error((stderr || err.message).trim())) : resolve(stdout)))
 })
+// Changing saved networks goes through a root helper (streampi-wifi.sh, via sudo): the service user
+// itself may only scan and switch, so it cannot read saved passwords (SCHULEN_KTZH's). The Wi-Fi
+// password travels on stdin, never on a command line.
+const nmAdmin = (args, input = '') => new Promise((resolve, reject) => {
+  const p = execFile('sudo', ['-n', process.env.STREAMPI_WIFI || '/usr/local/sbin/streampi-wifi', ...args], { timeout: 60000 },
+    (err, stdout, stderr) => (err ? reject(new Error((stderr || err.message).trim())) : resolve(stdout)))
+  p.stdin.end(input ? `${input}\n` : '\n')
+})
 
 export const wifi = {
   async current() {
@@ -619,16 +627,9 @@ export const wifi = {
     }
     return out.sort((a, b) => b.priority - a.priority)
   },
-  async join(ssid, password) {
-    const name = `streampi-${ssid}`.slice(0, 60)
-    await nm(['connection', 'delete', name]).catch(() => {})
-    const args = ['device', 'wifi', 'connect', ssid, 'name', name]
-    if (password) args.push('password', password)
-    await nm(args)
-    await nm(['connection', 'modify', name, 'connection.autoconnect-priority', '15'])
-  },
+  join: (ssid, password) => nmAdmin(['join', ssid], password || ''),
   up: (name) => nm(['connection', 'up', name]),
-  forget: (name) => nm(['connection', 'delete', name]),
+  forget: (name) => nmAdmin(['forget', name]),
   // swap priorities with the network above
   async moveUp(name) {
     const list = await wifi.saved()
@@ -637,8 +638,8 @@ export const wifi = {
     const above = list[i - 1]
     const mine = list[i]
     const top = above.priority === mine.priority ? above.priority + 1 : above.priority
-    await nm(['connection', 'modify', mine.name, 'connection.autoconnect-priority', String(top)])
-    await nm(['connection', 'modify', above.name, 'connection.autoconnect-priority', String(mine.priority)])
+    await nmAdmin(['prio', mine.name, String(top)])
+    await nmAdmin(['prio', above.name, String(mine.priority)])
   },
 }
 

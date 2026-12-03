@@ -30,11 +30,22 @@ if [ -f "$CONFIG" ] && ! grep -q '^usb_max_current_enable=1' "$CONFIG"; then
   echo "Added usb_max_current_enable=1 to $CONFIG (takes effect after a reboot)."
 fi
 
-# the console changes the Wi-Fi (nmcli) as the service user: NetworkManager asks polkit, which by
-# default only allows the person logged in at the screen
+# The console switches and scans Wi-Fi as the service user (polkit: only those two rights). Saving,
+# forgetting and reordering networks go through a root helper via sudo: the right to change saved
+# networks would also let the service user read their passwords (SCHULEN_KTZH's).
 printf '%s\n' 'polkit.addRule(function (action, subject) {' \
-  "  if (action.id.indexOf('org.freedesktop.NetworkManager.') === 0 && subject.user === '$USER') return polkit.Result.YES" \
+  "  if (subject.user === '$USER' && (action.id === 'org.freedesktop.NetworkManager.network-control' ||" \
+  "      action.id === 'org.freedesktop.NetworkManager.wifi.scan')) return polkit.Result.YES" \
   '})' | sudo tee /etc/polkit-1/rules.d/50-streampi-wifi.rules >/dev/null
+sudo install -m 755 -o root -g root streampi-wifi.sh /usr/local/sbin/streampi-wifi
+echo "$USER ALL=(root) NOPASSWD: /usr/local/sbin/streampi-wifi" | sudo tee /etc/sudoers.d/streampi-wifi >/dev/null
+sudo chmod 440 /etc/sudoers.d/streampi-wifi
+sudo visudo -cf /etc/sudoers.d/streampi-wifi >/dev/null
+
+# SSH: keys only, except over Tailscale (the hall's Wi-Fi must not be able to guess the password)
+printf '%s\n' 'PasswordAuthentication no' 'PermitRootLogin no' 'Match Address 100.64.0.0/10,fd7a:115c:a1e0::/48' '  PasswordAuthentication yes' \
+  | sudo tee /etc/ssh/sshd_config.d/10-streampi.conf >/dev/null
+sudo sshd -t && sudo systemctl reload ssh
 
 sudo install -m 644 streampi.service /etc/systemd/system/streampi.service
 sudo sed -i "s#^WorkingDirectory=.*#WorkingDirectory=$PWD#; s#^User=.*#User=$USER#" /etc/systemd/system/streampi.service

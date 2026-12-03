@@ -21,7 +21,7 @@ RestartSec=3
 TimeoutStopSec=10
 # the camera (/dev/video*) and its microphone
 SupplementaryGroups=video audio
-NoNewPrivileges=yes
+# no NoNewPrivileges: the console calls the Wi-Fi helper via sudo (sudoers allows only that one script)
 
 [Install]
 WantedBy=multi-user.target
