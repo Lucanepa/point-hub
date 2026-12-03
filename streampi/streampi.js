@@ -706,20 +706,21 @@ function main() {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
       return res.end(page)
     }
+    if (!url.pathname.startsWith('/api/') || !['GET', 'POST'].includes(req.method)) return send(res, 404, { error: 'not found' })
+    // everything under /api needs the password, reading too: the console is on the internet (stream.kscw.ch)
+    const check = pin.check(req.headers['x-pin'])
+    if (!check.ok) {
+      if (check.unset) return send(res, 403, { error: 'No password set yet: run "node streampi.js set-pin -" on the Stream Pi' })
+      if (check.locked) return send(res, 429, { error: `Too many wrong tries: wait ${Math.ceil(check.retryAfterMs / 1000)} s` })
+      return send(res, 401, { error: 'Wrong password' })
+    }
     if (req.method === 'GET' && url.pathname === '/api/wifi') {
       try { return send(res, 200, { current: await wifi.current(), saved: await wifi.saved() }) } catch (err) { return send(res, 200, { error: err.message }) }
     }
     if (req.method === 'GET' && url.pathname === '/api/status') {
       return send(res, 200, { ...streamer.status, settings: publicSettings(readSettings()), pinSet: pin.isSet(), ytFlow })
     }
-    if (req.method !== 'POST' || !url.pathname.startsWith('/api/')) return send(res, 404, { error: 'not found' })
-    // every change needs the PIN
-    const check = pin.check(req.headers['x-pin'])
-    if (!check.ok) {
-      if (check.unset) return send(res, 403, { error: 'No PIN set yet: run `node streampi.js set-pin <digits>` on the Stream Pi' })
-      if (check.locked) return send(res, 429, { error: `Too many wrong PINs: wait ${Math.ceil(check.retryAfterMs / 1000)} s` })
-      return send(res, 401, { error: 'Wrong PIN' })
-    }
+    if (req.method !== 'POST') return send(res, 404, { error: 'not found' })
     if (url.pathname === '/api/settings') {
       const body = await readBody(req)
       if (!body) return send(res, 400, { error: 'not JSON' })
@@ -730,7 +731,7 @@ function main() {
     if (url.pathname === '/api/start') return send(res, 200, await streamer.start(readSettings()))
     if (url.pathname === '/api/stop') { streamer.stop(); return send(res, 200, { ok: true }) }
     if (url.pathname === '/api/overlay/retry') return send(res, 200, streamer.retryOverlay())
-    if (url.pathname === '/api/pin') return send(res, 200, { ok: true }) // only checks the PIN
+    if (url.pathname === '/api/pin') return send(res, 200, { ok: true }) // only checks the password
     if (url.pathname === '/api/youtube/connect') {
       const s = readSettings()
       if (!s.ytClientId || !s.ytClientSecret) return send(res, 400, { error: 'Save the Google client ID and secret first' })

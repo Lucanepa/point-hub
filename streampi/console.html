@@ -44,21 +44,26 @@
   .msg.err { color: var(--err); }
   .msg.ok { color: var(--ok); }
   [hidden] { display: none !important; }
+  /* access screen: until the password is right, only the header and the password card show */
+  body.locked main > :not(header):not(#lock), body.locked #pill, body.locked #logout { display: none !important; }
+  body:not(.locked) #lock { display: none; }
+  .link { background: none; border: 0; padding: 0; font-size: 13px; color: var(--muted); text-decoration: underline; cursor: pointer; width: auto; }
 </style>
 </head>
-<body>
+<body class="locked">
 <main>
   <header>
     <h1>Stream Pi</h1>
     <span class="pill" id="pill" data-state="stopped">Stopped</span>
+    <button class="link" id="logout" type="button">Lock</button>
   </header>
 
-  <section class="card" id="lock" hidden>
+  <form class="card" id="lock">
     <p class="eyebrow">Console password</p>
-    <label for="pin">Password<input id="pin" type="password" autocomplete="current-password" maxlength="64"></label>
-    <button class="dark" id="unlock" type="button">Unlock</button>
+    <label for="pin">Password<input id="pin" type="password" autocomplete="current-password" maxlength="64" required></label>
+    <button class="dark" id="unlock" type="submit">Open</button>
     <p class="msg" id="lockMsg" role="status"></p>
-  </section>
+  </form>
 
   <section class="card" aria-live="polite">
     <p class="eyebrow">Stream</p>
@@ -163,25 +168,41 @@
   try { pin = sessionStorage.getItem('streampi-pin') || '' } catch { /* private window */ }
   let filled = false
 
-  async function api(path, body) {
-    const res = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-pin': pin }, body: JSON.stringify(body || {}) })
+  // every call carries the password; a 401/403/429 locks the page again
+  async function call(path, body, method = 'POST') {
+    const res = await fetch(path, { method, cache: 'no-store', headers: { 'content-type': 'application/json', 'x-pin': pin }, body: method === 'POST' ? JSON.stringify(body || {}) : undefined })
     const data = await res.json().catch(() => ({}))
-    if (res.status === 401 || res.status === 429 || res.status === 403) showLock(data.error)
+    if (res.status === 401 || res.status === 429 || res.status === 403) { lock(data.error); throw new Error('locked') }
     return { ok: res.ok && data.ok !== false, ...data }
   }
-  function showLock(text) {
-    $('lock').hidden = false
+  const api = (path, body) => call(path, body).catch(() => ({ ok: false, error: '' }))
+  const get = (path) => call(path, null, 'GET')
+  let timers = []
+  function lock(text) {
+    document.body.classList.add('locked')
+    timers.forEach(clearInterval); timers = []
+    try { sessionStorage.removeItem('streampi-pin') } catch { /* private window */ }
     $('lockMsg').textContent = text || ''
     $('lockMsg').className = 'msg err'
+    $('pin').focus()
   }
-  $('unlock').onclick = async () => {
+  function unlockPage() {
+    document.body.classList.remove('locked')
+    $('lockMsg').textContent = ''
+    poll(); loadWifi()
+    timers = [setInterval(poll, 2000), setInterval(loadWifi, 15000)]
+  }
+  $('lock').onsubmit = async (e) => {
+    e.preventDefault()
     pin = $('pin').value.trim()
+    $('lockMsg').className = 'msg'; $('lockMsg').textContent = 'Checking…'
     const r = await api('/api/pin')
-    if (r.ok) {
-      try { sessionStorage.setItem('streampi-pin', pin) } catch { /* private window */ }
-      $('lock').hidden = true
-    }
+    $('pin').value = ''
+    if (!r.ok) return // lock() already wrote why
+    try { sessionStorage.setItem('streampi-pin', pin) } catch { /* private window */ }
+    unlockPage()
   }
+  $('logout').onclick = () => { pin = ''; lock('') }
 
   const formValues = () => ({
     overlayUrl: $('overlayUrl').value.trim(),
@@ -239,14 +260,14 @@
   const wifiMsg = (r, okText) => { $('wifiMsg').className = r.ok ? 'msg ok' : 'msg err'; $('wifiMsg').textContent = r.ok ? okText : (r.error || 'Did not work') }
   async function loadWifi() {
     try {
-      const w = await (await fetch('/api/wifi', { cache: 'no-store' })).json()
+      const w = await get('/api/wifi')
       $('wifiNow').textContent = w.current ? `On ${w.current.ssid} · signal ${w.current.signal}%` : (w.error ? 'Wi-Fi not available here' : 'Not connected')
       $('wifiSaved').innerHTML = (w.saved || []).map((n, i) => `<div class="row" style="align-items:center">
         <span style="flex:1;min-width:0;overflow-wrap:anywhere">${i + 1}. ${esc(n.ssid || n.name)}${w.current && w.current.ssid === n.ssid ? ' <b>(connected)</b>' : ''}</span>
         <button class="ghost" type="button" data-wifi="up" data-name="${esc(n.name)}">Connect</button>
         ${i ? `<button class="ghost" type="button" data-wifi="moveup" data-name="${esc(n.name)}" aria-label="Move ${esc(n.ssid)} up" title="Move up">↑</button>` : ''}
         <button class="ghost" type="button" data-wifi="forget" data-name="${esc(n.name)}">Forget</button></div>`).join('')
-    } catch { $('wifiNow').textContent = 'The Stream Pi does not answer.' }
+    } catch (e) { if (e.message !== 'locked') $('wifiNow').textContent = 'The Stream Pi does not answer.' }
   }
   $('wifiSaved').onclick = async (e) => {
     const b = e.target.closest('[data-wifi]'); if (!b) return
@@ -270,8 +291,6 @@
     wifiMsg(r, 'Joined and saved.')
     loadWifi()
   }
-  loadWifi()
-  setInterval(loadWifi, 15000)
   $('ytConnect').onclick = async () => {
     if (!(await save())) return
     const r = await api('/api/youtube/connect')
@@ -283,7 +302,7 @@
   const mmss = (ms) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` }
   async function poll() {
     try {
-      const s = await (await fetch('/api/status', { cache: 'no-store' })).json()
+      const s = await get('/api/status')
       $('pill').dataset.state = s.state
       $('pill').textContent = STATES[s.state] || s.state
       $('state').textContent = STATES[s.state] || s.state
@@ -301,15 +320,14 @@
       $('fOut').textContent = s.output || '–'
       $('stop').disabled = s.state === 'stopped'
       $('start').disabled = s.state !== 'stopped'
-      if (!s.pinSet) showLock('No password set yet: run "node streampi.js set-pin -" on the Stream Pi')
-      else if (!pin) $('lock').hidden = false
       if (!filled) { fill(s.settings || {}); filled = true }
-    } catch {
-      $('detail').textContent = 'The Stream Pi does not answer.'
+    } catch (e) {
+      if (e.message !== 'locked') $('detail').textContent = 'The Stream Pi does not answer.'
     }
   }
-  poll()
-  setInterval(poll, 2000)
+  // a password from earlier in this tab: check it quietly, else show the access screen
+  if (pin) api('/api/pin').then((r) => { if (r.ok) unlockPage(); else if (!$('lockMsg').textContent) lock('') })
+  else $('pin').focus()
 </script>
 </body>
 </html>
