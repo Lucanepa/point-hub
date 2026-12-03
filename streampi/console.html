@@ -54,8 +54,8 @@
   </header>
 
   <section class="card" id="lock" hidden>
-    <p class="eyebrow">Console PIN</p>
-    <label for="pin">PIN<input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="12"></label>
+    <p class="eyebrow">Console password</p>
+    <label for="pin">Password<input id="pin" type="password" autocomplete="current-password" maxlength="64"></label>
     <button class="dark" id="unlock" type="button">Unlock</button>
     <p class="msg" id="lockMsg" role="status"></p>
   </section>
@@ -301,7 +301,7 @@
       $('fOut').textContent = s.output || '–'
       $('stop').disabled = s.state === 'stopped'
       $('start').disabled = s.state !== 'stopped'
-      if (!s.pinSet) showLock('No PIN set yet: run "node streampi.js set-pin <digits>" on the Stream Pi')
+      if (!s.pinSet) showLock('No password set yet: run "node streampi.js set-pin -" on the Stream Pi')
       else if (!pin) $('lock').hidden = false
       if (!filled) { fill(s.settings || {}); filled = true }
     } catch {

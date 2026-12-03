@@ -1,7 +1,7 @@
 // node streampi/streampi-selftest.mjs — the pure parts of streampi.js: settings, camera and sound
 // card picking, ffmpeg's arguments. No camera, no ffmpeg, no browser.
 import assert from 'node:assert/strict'
-import { buildConfig, missing, maskOutput, cleanSettings, publicSettings, pickVideoDevice, pickAudioCard, ffmpegArgs, overlayRegion, pickInputFormat, LEDBOX_TAILNET, makeTitle, ytSetLiveTitle, ytDevicePoll, splitTerse, bestNetwork, goproAddress, GOPRO_UDP } from './streampi.js'
+import { CONSOLE_PASS_RE, buildConfig, missing, maskOutput, cleanSettings, publicSettings, pickVideoDevice, pickAudioCard, ffmpegArgs, overlayRegion, pickInputFormat, LEDBOX_TAILNET, makeTitle, ytSetLiveTitle, ytDevicePoll, splitTerse, bestNetwork, goproAddress, GOPRO_UDP } from './streampi.js'
 
 // settings → one stream: YouTube by default, the key after the slash, 1080p unless 720p
 const cfg = buildConfig({}, { overlayUrl: 'http://192.168.5.1:8890/overlay', streamKey: 'abcd-1234' })
@@ -162,5 +162,9 @@ const g = ffmpegArgs(cfg, { video: GOPRO_UDP, audioCard: null, pi4: false, input
 assert.match(g, /-use_wallclock_as_timestamps 1 -i udp:\/\/@0\.0\.0\.0:8554/)
 assert.match(g, /\[0:a\]aresample/)
 assert.match(g, /fps=30,scale=1920:1080:force_original_aspect_ratio=decrease/, 'GoPro picture fitted to the stream size, so the scorebug keeps its proportion')
+
+// console password: letters, digits and symbols (it travels in a header: printable ASCII only)
+assert.ok(CONSOLE_PASS_RE.test('2468') && CONSOLE_PASS_RE.test('@Club_stream-2026!'))
+assert.ok(!CONSOLE_PASS_RE.test('123') && !CONSOLE_PASS_RE.test('pass\nword') && !CONSOLE_PASS_RE.test('pässword'))
 
 console.log('streampi selftest: ok')

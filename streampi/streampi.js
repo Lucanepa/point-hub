@@ -26,7 +26,11 @@ import http from 'node:http'
 import path from 'node:path'
 import { spawn, spawnSync, execFile } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { hashAdminPin, makeAdminPin, ADMIN_PIN_RE } from '../src/adminPin.js'
+import { hashAdminPin, makeAdminPin } from '../src/adminPin.js'
+
+// The console is reachable from the internet (Cloudflare tunnel), so a password, not only digits.
+// Printable ASCII only: it travels in an HTTP header (x-pin).
+export const CONSOLE_PASS_RE = /^[\x20-\x7e]{4,64}$/
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 
@@ -668,10 +672,11 @@ function main() {
   const pinFile = path.join(stateDir, 'pin')
 
   if (process.argv[2] === 'set-pin') {
-    const pin = process.argv[3] || ''
-    if (!ADMIN_PIN_RE.test(pin)) { console.error('a PIN is 4 to 12 digits'); process.exit(1) }
+    // "set-pin -" reads it from stdin, so a password never sits on a command line
+    const pin = (process.argv[3] === '-' ? fs.readFileSync(0, 'utf8') : process.argv[3] || '').replace(/\r?\n$/, '')
+    if (!CONSOLE_PASS_RE.test(pin)) { console.error('a console password is 4 to 64 printable characters (letters, digits, symbols; digits alone are fine)'); process.exit(1) }
     fs.writeFileSync(pinFile, hashAdminPin(pin), { mode: 0o600 })
-    console.log('console PIN set')
+    console.log('console password set')
     return
   }
 

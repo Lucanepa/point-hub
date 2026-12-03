@@ -32,10 +32,10 @@ standard camera (UVC 1.50, H.264 up to 4K, MJPEG up to 1080p) and charges the ca
 ```bash
 git clone https://github.com/Lucanepa/point-hub && cd point-hub
 bash streampi/setup.sh --tailscale --wifi       # + the hall networks: SCHULEN_KTZH, KSCW_eScoresheet, Luca_Hotspot
-sudo -u $USER STATE_DIR=/var/lib/streampi node streampi/streampi.js set-pin 2468
+echo "your-console-password" | sudo -u $USER STATE_DIR=/var/lib/streampi node streampi/streampi.js set-pin -
 ```
 
-Then open `http://<pi-name>:8080` on a phone: PIN, the score overlay address, the stream key
+Then open `http://<pi-name>:8080` on a phone: password (4–64 characters), the score overlay address, the stream key
 (YouTube Studio ▸ Go live ▸ Stream), quality, Save.
 
 ## Match day
@@ -130,7 +130,7 @@ it to check the stream key and the hall's upload before the match.
 
 ```bash
 cd streampi && npm install
-STATE_DIR=/tmp/sp CONTROL_PORT=8080 node streampi.js set-pin 2468
+STATE_DIR=/tmp/sp CONTROL_PORT=8080 node streampi.js set-pin 2468    # or "set-pin -" and type it
 STATE_DIR=/tmp/sp CONTROL_PORT=8080 CHROME_PATH=/usr/bin/google-chrome node streampi.js
 # a file instead of a platform, 30 s: add OUTPUT=/tmp/test.mkv DURATION=30
 npm test                                       # the selftest (no camera, no ffmpeg)
