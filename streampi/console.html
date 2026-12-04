@@ -57,6 +57,7 @@
   .net .name { font-weight: 600; overflow-wrap: anywhere; }
   .net .name small { font-weight: 500; color: var(--ok); }
   .net .row button { flex: 1; }
+  .okbox { margin: 0; min-height: 44px; display: flex; align-items: center; justify-content: center; border-radius: 12px; background: #dcfce7; color: var(--ok); font-weight: 600; }
   .link { background: none; border: 0; padding: 0; font-size: 13px; color: var(--muted); text-decoration: underline; cursor: pointer; width: auto; }
 </style>
 </head>
@@ -112,6 +113,7 @@
       </select>
     </label>
     <label class="check" for="autoTitle"><input id="autoTitle" type="checkbox"> Name the YouTube broadcast after the game</label>
+    <p class="okbox" id="ytOk" hidden>YouTube connected</p>
     <button class="ghost wide" type="button" id="ytConnect">Connect YouTube</button>
     <button class="ghost wide" type="button" id="ytDisconnect">Disconnect YouTube</button>
     <p class="msg" id="ytMsg" role="status"></p>
@@ -349,7 +351,7 @@
     $('ytMsg').className = r.ok ? 'msg' : 'msg err'
     $('ytMsg').textContent = r.ok ? `Open ${r.url} on your phone and enter the code ${r.code}, with the club's Google account.` : (r.error || 'Could not start')
   }
-  $('ytDisconnect').onclick = async () => { await api('/api/youtube/disconnect'); $('ytMsg').textContent = 'Disconnected.'; poll() }
+  $('ytDisconnect').onclick = async () => { await api('/api/youtube/disconnect'); $('ytMsg').className = 'msg'; $('ytMsg').textContent = 'Disconnected.'; poll() }
 
   const mmss = (ms) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` }
   async function poll() {
@@ -363,9 +365,14 @@
       $('fSound').textContent = s.sound || /^udp:/.test(s.camera || '') ? 'Camera microphone' : (s.state === 'stopped' ? '–' : 'Silence')
       const from = { ledbox: 'from the LedBox', openvolley: 'from OpenVolley (backup)' }[s.overlaySource] || ''
       $('fOverlay').textContent = ({ on: 'Showing', loading: 'Loading…', unreachable: 'Not reachable (press Connect score)', lost: 'Lost (press Connect score)', off: '–' }[s.overlay] || '–') + (from ? ` ${from}` : '')
-      $('fTitle').textContent = s.title || (s.settings?.autoTitle ? (s.settings.ytConnected ? (s.state === 'stopped' ? 'set when live' : 'waiting for the game names…') : 'YouTube not connected') : 'off')
+      $('fTitle').textContent = s.title || (s.settings?.autoTitle ? (s.settings.ytConnected ? (s.state === 'stopped' ? 'Set when live' : 'Waiting for the game names…') : 'YouTube not connected') : 'Off')
+      // connected: a green label instead of the Connect button
+      const yt = !!s.settings?.ytConnected
+      $('ytOk').hidden = !yt
+      $('ytConnect').hidden = yt
+      $('ytDisconnect').hidden = !yt
       if (s.ytFlow) { $('ytMsg').className = 'msg'; $('ytMsg').textContent = `Open ${s.ytFlow.url} and enter the code ${s.ytFlow.code}.` }
-      else if (s.settings?.ytConnected && /code/.test($('ytMsg').textContent)) { $('ytMsg').className = 'msg ok'; $('ytMsg').textContent = 'YouTube connected.' }
+      else if (s.settings?.ytConnected && /code/.test($('ytMsg').textContent)) $('ytMsg').textContent = ''
       const mbit = parseFloat(s.bitrate) / 1000
       $('fRate').textContent = s.fps ? `${Math.round(s.fps)} fps · ${Number.isFinite(mbit) ? `${mbit.toFixed(1)} Mbit/s` : s.bitrate}` : '–'
       $('fSince').textContent = s.since ? mmss(Date.now() - s.since) : '–'

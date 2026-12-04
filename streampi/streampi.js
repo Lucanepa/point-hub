@@ -774,7 +774,9 @@ function main() {
               if (refresh) { writeSettings({ ...readSettings(), ytRefresh: refresh }); log('youtube: connected'); break }
             } catch (err) { log('youtube: connect failed:', err.message); break }
           }
-          ytFlow = null
+          // only clear our own flow: a newer Connect press must keep its code (02.12 bug: the first,
+          // expired flow cleared the second, so its approval was never picked up)
+          if (ytFlow?.code === flow.user_code) ytFlow = null
         })()
         return send(res, 200, { ok: true, ...ytFlow })
       } catch (err) { return send(res, 502, { error: `Google said: ${err.message}` }) }
