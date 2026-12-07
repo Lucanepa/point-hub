@@ -1,7 +1,7 @@
 // node streampi/streampi-selftest.mjs — the pure parts of streampi.js: settings, camera and sound
 // card picking, ffmpeg's arguments. No camera, no ffmpeg, no browser.
 import assert from 'node:assert/strict'
-import { CONSOLE_PASS_RE, todaysGames, pickedGame, buildConfig, missing, maskOutput, cleanSettings, publicSettings, pickVideoDevice, pickAudioCard, ffmpegArgs, overlayRegion, pickInputFormat, LEDBOX_TAILNET, makeTitle, ytSetLiveTitle, ytDevicePoll, splitTerse, bestNetwork, goproAddress, GOPRO_UDP } from './streampi.js'
+import { CONSOLE_PASS_RE, todaysGames, pickedGame, zurichIso, ytScheduleBroadcast, buildConfig, missing, maskOutput, cleanSettings, publicSettings, pickVideoDevice, pickAudioCard, ffmpegArgs, overlayRegion, pickInputFormat, LEDBOX_TAILNET, makeTitle, ytSetLiveTitle, ytDevicePoll, splitTerse, bestNetwork, goproAddress, GOPRO_UDP } from './streampi.js'
 
 // settings → one stream: YouTube by default, the key after the slash, 1080p unless 720p
 const cfg = buildConfig({}, { overlayUrl: 'http://192.168.5.1:8890/overlay', streamKey: 'abcd-1234' })
@@ -178,6 +178,25 @@ assert.equal(buildConfig({}, { overlayUrl: 'http://example.test/overlay' }).CABL
   assert.deepEqual(pickedGame(raw, when), ['VBC Züri Unterland H2', 'KSC Wiedikon H3'])
   assert.equal(pickedGame(raw, new Date('2026-12-08T18:00:00Z')), null, 'yesterday\'s pick is ignored')
   assert.equal(pickedGame('', when), null)
+}
+
+// scheduling: Zurich wall clock → UTC (winter +1, summer +2); broadcast created, then bound to the key's stream
+assert.equal(zurichIso('2026-12-07', '20:45'), '2026-12-07T19:45:00.000Z')
+assert.equal(zurichIso('2026-07-01', '20:00'), '2026-07-01T18:00:00.000Z')
+{
+  const calls = []
+  const fake = async (url, init = {}) => {
+    calls.push([init.method || 'GET', url.replace('https://www.googleapis.com/youtube/v3', ''), init.body ? JSON.parse(init.body) : null])
+    if (url.includes('/liveStreams')) return { ok: true, json: async () => ({ items: [{ id: 'S0', cdn: { ingestionInfo: { streamName: 'other' } } }, { id: 'S1', cdn: { ingestionInfo: { streamName: 'abcd-key' } } }] }) }
+    if (url.includes('/bind')) return { ok: true, json: async () => ({}) }
+    return { ok: true, json: async () => ({ id: 'B9', snippet: { title: 'A – B · 07.12.2026' } }) }
+  }
+  const b = await ytScheduleBroadcast('tok', { title: 'A – B · 07.12.2026', startIso: '2026-12-07T19:45:00.000Z', streamKey: 'abcd-key' }, fake)
+  assert.equal(b.url, 'https://youtube.com/live/B9')
+  assert.equal(calls[1][2].status.privacyStatus, 'unlisted')
+  assert.equal(calls[1][2].contentDetails.enableAutoStart, true)
+  assert.match(calls[2][1], /bind\?id=B9&.*streamId=S1/, 'bound to the stream of the saved key')
+  await assert.rejects(ytScheduleBroadcast('tok', { title: 'x', startIso: 'x', streamKey: 'missing' }, fake), /not one of this channel/)
 }
 
 // console password: letters, digits and symbols (it travels in a header: printable ASCII only)

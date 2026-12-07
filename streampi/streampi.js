@@ -359,6 +359,47 @@ export async function ytSetLiveTitle(accessToken, title, fetchImpl = fetch) {
   return 'renamed'
 }
 
+/** "2026-12-07" + "20:45" (Zurich wall clock) → ISO UTC, DST-correct. */
+export function zurichIso(date, time) {
+  const guess = new Date(`${date}T${time}:00Z`)
+  const asZurich = new Date(guess.toLocaleString('en-US', { timeZone: 'Europe/Zurich' }))
+  const asUtc = new Date(guess.toLocaleString('en-US', { timeZone: 'UTC' }))
+  return new Date(guess.getTime() - (asZurich - asUtc)).toISOString()
+}
+
+// Scheduling: a YouTube broadcast for a game, Unlisted, starting and ending by itself, bound to
+// the stream key the Pi sends on, so the link can be shared before the game.
+export async function ytScheduleBroadcast(accessToken, { title, startIso, streamKey, privacy = 'unlisted' }, fetchImpl = fetch) {
+  const yt = 'https://www.googleapis.com/youtube/v3'
+  const auth = { authorization: `Bearer ${accessToken}` }
+  const call = async (url, init = {}) => {
+    const r = await fetchImpl(url, { ...init, headers: { ...auth, ...(init.body ? { 'content-type': 'application/json' } : {}) } })
+    const j = await r.json().catch(() => ({}))
+    if (!r.ok) throw new Error(j.error?.message || `HTTP ${r.status}`)
+    return j
+  }
+  const streams = await call(`${yt}/liveStreams?part=id,cdn&mine=true&maxResults=50`)
+  const stream = (streams.items || []).find((x) => x.cdn?.ingestionInfo?.streamName === streamKey)
+  if (!stream) throw new Error('The saved stream key is not one of this channel\'s keys')
+  const b = await call(`${yt}/liveBroadcasts?part=snippet,status,contentDetails`, {
+    method: 'POST',
+    body: JSON.stringify({
+      snippet: { title: String(title).slice(0, 100), scheduledStartTime: startIso },
+      status: { privacyStatus: privacy, selfDeclaredMadeForKids: false },
+      contentDetails: { enableAutoStart: true, enableAutoStop: true, enableDvr: true, latencyPreference: 'normal' },
+    }),
+  })
+  await call(`${yt}/liveBroadcasts/bind?id=${encodeURIComponent(b.id)}&part=id,contentDetails&streamId=${encodeURIComponent(stream.id)}`, { method: 'POST' })
+  return { id: b.id, title: b.snippet?.title, start: startIso, url: `https://youtube.com/live/${b.id}` }
+}
+
+export async function ytUpcoming(accessToken, fetchImpl = fetch) {
+  const r = await fetchImpl('https://www.googleapis.com/youtube/v3/liveBroadcasts?part=snippet,status&broadcastStatus=upcoming&broadcastType=all&maxResults=25', { headers: { authorization: `Bearer ${accessToken}` } })
+  const j = await r.json().catch(() => ({}))
+  if (!r.ok) throw new Error(j.error?.message || `HTTP ${r.status}`)
+  return (j.items || []).map((b) => ({ id: b.id, title: b.snippet?.title, start: b.snippet?.scheduledStartTime, privacy: b.status?.privacyStatus, url: `https://youtube.com/live/${b.id}` }))
+}
+
 /**
  * One stream at a time: Chromium on the overlay page + ffmpeg, both started again after a
  * failure until stop(). `status` is what the console shows.
@@ -791,6 +832,24 @@ function main() {
     if (url.pathname === '/api/stop') { streamer.stop(); return send(res, 200, { ok: true }) }
     if (url.pathname === '/api/overlay/retry') return send(res, 200, streamer.retryOverlay())
     if (url.pathname === '/api/pin') return send(res, 200, { ok: true }) // only checks the password
+    if (url.pathname === '/api/youtube/schedule' || url.pathname === '/api/youtube/upcoming') {
+      const s = readSettings()
+      if (!s.ytRefresh || !s.ytClientId || !s.ytClientSecret) return send(res, 400, { error: 'Connect YouTube first' })
+      try {
+        const token = await ytAccessToken(s.ytClientId, s.ytClientSecret, s.ytRefresh)
+        if (url.pathname === '/api/youtube/upcoming') return send(res, 200, { ok: true, broadcasts: await ytUpcoming(token) })
+        const body = await readBody(req)
+        if (!body || !/^\d{4}-\d{2}-\d{2}$/.test(body.date || '') || !/^\d{2}:\d{2}$/.test(body.time || '')) return send(res, 400, { error: 'date (YYYY-MM-DD) and time (HH:MM) needed' })
+        if (s.platform && s.platform !== 'youtube') return send(res, 400, { error: 'Scheduling works for YouTube only' })
+        if (!s.streamKey) return send(res, 400, { error: 'Save the stream key first' })
+        const title = (body.title && String(body.title).trim()) || makeTitle(body.home, body.away, new Date(`${body.date}T12:00:00Z`))
+        if (!title) return send(res, 400, { error: 'home and away, or a title, needed' })
+        const startIso = zurichIso(body.date, body.time)
+        const b = await ytScheduleBroadcast(token, { title, startIso, streamKey: s.streamKey })
+        log('youtube: scheduled', b.title, b.start, b.url)
+        return send(res, 200, { ok: true, broadcast: b })
+      } catch (err) { return send(res, 502, { error: `YouTube said: ${err.message}` }) }
+    }
     if (url.pathname === '/api/youtube/connect') {
       const s = readSettings()
       if (!s.ytClientId || !s.ytClientSecret) return send(res, 400, { error: 'Save the Google client ID and secret first' })
