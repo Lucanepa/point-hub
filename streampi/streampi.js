@@ -863,7 +863,11 @@ function main() {
             try {
               const refresh = await ytDevicePoll(s.ytClientId, s.ytClientSecret, flow.device_code)
               if (refresh) { writeSettings({ ...readSettings(), ytRefresh: refresh }); log('youtube: connected'); break }
-            } catch (err) { log('youtube: connect failed:', err.message); break }
+            } catch (err) {
+              // a network hiccup (fetch throws TypeError) must not lose an approval: try again next round
+              if (err instanceof TypeError) { log('youtube: no answer from Google, trying again:', err.message); continue }
+              log('youtube: connect failed:', err.message); break
+            }
           }
           // only clear our own flow: a newer Connect press must keep its code (02.12 bug: the first,
           // expired flow cleared the second, so its approval was never picked up)
