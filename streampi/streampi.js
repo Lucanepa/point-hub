@@ -701,6 +701,9 @@ function main() {
   fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 })
   const settingsFile = path.join(stateDir, 'settings.json')
   const pinFile = path.join(stateDir, 'pin')
+  // A second credential for servers (Wiedisync's backend): sent as x-api-token, kept as a hash like
+  // the password, with its own lockout counter so a person's wrong tries never block it.
+  const tokenFile = path.join(stateDir, 'api-token')
 
   if (process.argv[2] === 'set-pin') {
     // "set-pin -" reads it from stdin, so a password never sits on a command line
@@ -708,6 +711,14 @@ function main() {
     if (!CONSOLE_PASS_RE.test(pin)) { console.error('a console password is 4 to 64 printable characters (letters, digits, symbols; digits alone are fine)'); process.exit(1) }
     fs.writeFileSync(pinFile, hashAdminPin(pin), { mode: 0o600 })
     console.log('console password set')
+    return
+  }
+
+  if (process.argv[2] === 'set-token') {
+    const tok = fs.readFileSync(0, 'utf8').trim()
+    if (!/^[A-Za-z0-9_-]{32,128}$/.test(tok)) { console.error('a token is 32 to 128 characters of A-Z a-z 0-9 _ - (read from stdin)'); process.exit(1) }
+    fs.writeFileSync(tokenFile, hashAdminPin(tok), { mode: 0o600 })
+    console.log('api token set')
     return
   }
 
@@ -730,6 +741,7 @@ function main() {
     fs.renameSync(`${settingsFile}.tmp`, settingsFile)
   }
   const pin = makeAdminPin(pinFile)
+  const apiToken = makeAdminPin(tokenFile)
   const streamer = makeStreamer({ getSettings: () => readSettings() })
   let ytFlow = null // the device-flow code being shown, while the person approves it
   const page = fs.readFileSync(path.join(HERE, 'console.html'))
@@ -752,7 +764,7 @@ function main() {
     }
     if (!url.pathname.startsWith('/api/') || !['GET', 'POST'].includes(req.method)) return send(res, 404, { error: 'not found' })
     // everything under /api needs the password, reading too: the console is on the internet (stream.kscw.ch)
-    const check = pin.check(req.headers['x-pin'])
+    const check = req.headers['x-api-token'] ? apiToken.check(req.headers['x-api-token']) : pin.check(req.headers['x-pin'])
     if (!check.ok) {
       if (check.unset) return send(res, 403, { error: 'No password set yet: run "node streampi.js set-pin -" on the Stream Pi' })
       if (check.locked) return send(res, 429, { error: `Too many wrong tries: wait ${Math.ceil(check.retryAfterMs / 1000)} s` })
