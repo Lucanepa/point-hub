@@ -287,6 +287,21 @@ export function ffmpegArgs(cfg, hw) {
   return args
 }
 
+// The club's public game schedule (the same one kscw.ch shows): today's games, for the YouTube title
+// when no LedBox is there (away games).
+export const CLUB_GAMES = 'https://directus.kscw.ch/items/games'
+export const zurichDay = (when = new Date()) => when.toLocaleDateString('en-CA', { timeZone: 'Europe/Zurich' })
+export async function todaysGames(fetchImpl = fetch, when = new Date()) {
+  const q = new URLSearchParams({ limit: '50', sort: 'time', fields: 'id,date,time,home_team,away_team,league', 'filter[date][_eq]': zurichDay(when) })
+  const r = await fetchImpl(`${CLUB_GAMES}?${q}`, { signal: AbortSignal.timeout(8000) })
+  if (!r.ok) throw new Error(`club schedule: HTTP ${r.status}`)
+  return ((await r.json()).data || []).map((g) => ({ id: g.id, date: g.date, time: String(g.time || '').slice(0, 5), home: g.home_team, away: g.away_team, league: g.league || '' }))
+}
+/** The game picked on the page ({ date, home, away } as JSON), only on its own day. */
+export function pickedGame(raw, when = new Date()) {
+  try { const g = JSON.parse(raw || ''); return g && g.date === zurichDay(when) && g.home && g.away ? [g.home, g.away] : null } catch { return null }
+}
+
 /** "KSCW H1 – Volley Zürich · 28.11.2026" (Zurich date), or null without both names. */
 export function makeTitle(a, b, when = new Date()) {
   const clean = (v) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, 40)
@@ -508,6 +523,8 @@ export function makeStreamer({ env = process.env, getSettings = () => ({}) } = {
 
   // The team names of the game on screen: the LedBox's JSON (A) or OpenVolley's scorebug page (B).
   async function gameNames(r) {
+    const picked = pickedGame(getSettings().game)
+    if (picked) return picked
     if (r.source === 'ledbox') {
       const j = await (await fetch(new URL('/api/overlay.json', r.overlayUsed || r.cfg.OVERLAY_URL), { signal: AbortSignal.timeout(4000) })).json()
       return j.status === 'idle' ? [] : [j.team_a_name, j.team_b_name]
@@ -658,7 +675,7 @@ export const wifi = {
 
 // ── settings + console ──────────────────────────────────────────────────────────────────────
 
-const SETTING_KEYS = ['overlayUrl', 'ovGame', 'platform', 'server', 'streamKey', 'quality', 'source', 'autostart', 'autoTitle', 'ytClientId', 'ytClientSecret']
+const SETTING_KEYS = ['game', 'overlayUrl', 'ovGame', 'platform', 'server', 'streamKey', 'quality', 'source', 'autostart', 'autoTitle', 'ytClientId', 'ytClientSecret']
 const SECRET_KEYS = ['streamKey', 'ytClientSecret'] // an empty field keeps the saved value
 
 export function cleanSettings(body, prev = {}) {
@@ -743,6 +760,9 @@ function main() {
     }
     if (req.method === 'GET' && url.pathname === '/api/wifi') {
       try { return send(res, 200, { current: await wifi.current(), saved: await wifi.saved() }) } catch (err) { return send(res, 200, { error: err.message }) }
+    }
+    if (req.method === 'GET' && url.pathname === '/api/games') {
+      try { return send(res, 200, { ok: true, games: await todaysGames() }) } catch (err) { return send(res, 200, { ok: false, error: err.message, games: [] }) }
     }
     if (req.method === 'GET' && url.pathname === '/api/status') {
       return send(res, 200, { ...streamer.status, settings: publicSettings(readSettings()), pinSet: pin.isSet(), ytFlow })

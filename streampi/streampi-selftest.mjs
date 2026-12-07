@@ -1,7 +1,7 @@
 // node streampi/streampi-selftest.mjs — the pure parts of streampi.js: settings, camera and sound
 // card picking, ffmpeg's arguments. No camera, no ffmpeg, no browser.
 import assert from 'node:assert/strict'
-import { CONSOLE_PASS_RE, buildConfig, missing, maskOutput, cleanSettings, publicSettings, pickVideoDevice, pickAudioCard, ffmpegArgs, overlayRegion, pickInputFormat, LEDBOX_TAILNET, makeTitle, ytSetLiveTitle, ytDevicePoll, splitTerse, bestNetwork, goproAddress, GOPRO_UDP } from './streampi.js'
+import { CONSOLE_PASS_RE, todaysGames, pickedGame, buildConfig, missing, maskOutput, cleanSettings, publicSettings, pickVideoDevice, pickAudioCard, ffmpegArgs, overlayRegion, pickInputFormat, LEDBOX_TAILNET, makeTitle, ytSetLiveTitle, ytDevicePoll, splitTerse, bestNetwork, goproAddress, GOPRO_UDP } from './streampi.js'
 
 // settings → one stream: YouTube by default, the key after the slash, 1080p unless 720p
 const cfg = buildConfig({}, { overlayUrl: 'http://192.168.5.1:8890/overlay', streamKey: 'abcd-1234' })
@@ -166,6 +166,19 @@ assert.match(g, /fps=30,scale=1920:1080:force_original_aspect_ratio=decrease/, '
 // the LedBox over Tailscale has the cable address as its backup; a page typed in by hand has none
 assert.equal(buildConfig({}, {}).CABLE_URL, 'http://192.168.5.1:8890/overlay')
 assert.equal(buildConfig({}, { overlayUrl: 'http://example.test/overlay' }).CABLE_URL, '')
+
+// today's games from the club schedule; the picked one names the broadcast, only on its own day
+{
+  const when = new Date('2026-12-07T18:00:00Z')
+  let asked = ''
+  const games = await todaysGames(async (u) => { asked = u; return { ok: true, json: async () => ({ data: [{ id: 7, date: '2026-12-07', time: '20:45:00', home_team: 'VBC Züri Unterland H2', away_team: 'KSC Wiedikon H3', league: 'Züri Cup' }] }) } }, when)
+  assert.match(asked, /filter%5Bdate%5D%5B_eq%5D=2026-12-07/)
+  assert.deepEqual(games[0], { id: 7, date: '2026-12-07', time: '20:45', home: 'VBC Züri Unterland H2', away: 'KSC Wiedikon H3', league: 'Züri Cup' })
+  const raw = JSON.stringify({ date: '2026-12-07', home: 'VBC Züri Unterland H2', away: 'KSC Wiedikon H3' })
+  assert.deepEqual(pickedGame(raw, when), ['VBC Züri Unterland H2', 'KSC Wiedikon H3'])
+  assert.equal(pickedGame(raw, new Date('2026-12-08T18:00:00Z')), null, 'yesterday\'s pick is ignored')
+  assert.equal(pickedGame('', when), null)
+}
 
 // console password: letters, digits and symbols (it travels in a header: printable ASCII only)
 assert.ok(CONSOLE_PASS_RE.test('2468') && CONSOLE_PASS_RE.test('@Club_stream-2026!'))

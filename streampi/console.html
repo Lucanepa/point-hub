@@ -113,6 +113,10 @@
       </select>
     </label>
     <label class="check" for="autoTitle"><input id="autoTitle" type="checkbox"> Name the YouTube broadcast after the game</label>
+    <label for="game">Game for the title
+      <select id="game"><option value="">From the LedBox (automatic)</option></select>
+      <span class="hint">Today's club games from kscw.ch. Pick one for away games (no LedBox).</span>
+    </label>
     <p class="okbox" id="ytOk" hidden>YouTube connected</p>
     <button class="ghost wide" type="button" id="ytConnect">Connect YouTube</button>
     <button class="ghost wide" type="button" id="ytDisconnect">Disconnect YouTube</button>
@@ -224,7 +228,7 @@
   function unlockPage() {
     document.body.classList.remove('locked')
     $('lockMsg').textContent = ''
-    poll(); loadWifi()
+    poll(); loadWifi(); loadGames()
     timers = [setInterval(poll, 2000), setInterval(loadWifi, 15000)]
   }
   $('lock').onsubmit = async (e) => {
@@ -251,7 +255,20 @@
   try { firstTab = localStorage.getItem('streampi-tab') || 'stream' } catch { /* private window */ }
   showTab(['stream', 'wifi', 'adv'].includes(firstTab) ? firstTab : 'stream')
 
+  // today's club games for the YouTube title (value: { date, home, away } as JSON)
+  let savedGame = ''
+  async function loadGames() {
+    try {
+      const r = await get('/api/games')
+      const opts = (r.games || []).map((g) => { const v = JSON.stringify({ date: g.date, home: g.home, away: g.away }); return `<option value="${esc(v)}">${esc(`${g.time} · ${g.home} – ${g.away}`)}</option>` })
+      $('game').innerHTML = '<option value="">From the LedBox (automatic)</option>' + opts.join('')
+      if ([...$('game').options].some((o) => o.value === savedGame)) $('game').value = savedGame
+    } catch { /* locked or offline: the automatic choice stays */ }
+  }
+  $('game').onchange = () => save('quickMsg')
+
   const formValues = () => ({
+    game: $('game').value,
     overlayUrl: $('overlayUrl').value.trim(),
     ovGame: $('ovGame').value.trim(),
     autoTitle: $('autoTitle').checked,
@@ -268,6 +285,8 @@
     $('overlayUrl').value = s.overlayUrl || ''
     $('ovGame').value = s.ovGame || ''
     $('autoTitle').checked = !!s.autoTitle
+    savedGame = s.game || ''
+    if ([...$('game').options].some((o) => o.value === savedGame)) $('game').value = savedGame
     $('ytClientId').value = s.ytClientId || ''
     $('ytClientSecret').placeholder = s.ytClientSecretSet ? 'Saved (leave empty to keep it)' : ''
     $('platform').value = s.platform || 'youtube'
