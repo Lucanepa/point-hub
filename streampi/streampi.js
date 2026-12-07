@@ -820,7 +820,7 @@ function main() {
     if (req.method === 'GET' && url.pathname === '/api/status') {
       return send(res, 200, { ...streamer.status, settings: publicSettings(readSettings()), pinSet: pin.isSet(), ytFlow })
     }
-    if (req.method !== 'POST') return send(res, 404, { error: 'not found' })
+    if (req.method !== 'POST' && url.pathname !== '/api/youtube/upcoming') return send(res, 404, { error: 'not found' })
     if (url.pathname === '/api/settings') {
       const body = await readBody(req)
       if (!body) return send(res, 400, { error: 'not JSON' })
