@@ -814,6 +814,13 @@ function main() {
     if (req.method === 'GET' && url.pathname === '/api/wifi') {
       try { return send(res, 200, { current: await wifi.current(), saved: await wifi.saved() }) } catch (err) { return send(res, 200, { error: err.message }) }
     }
+    // For a second camera (a phone app, an action cam's own live mode) on the same key: server + key,
+    // only behind the password or the server token like everything here. One sender per key at a time.
+    if (req.method === 'GET' && url.pathname === '/api/rtmp') {
+      const st = readSettings()
+      const server = st.platform === 'other' ? (st.server || '') : (PLATFORMS[st.platform] || PLATFORMS.youtube)
+      return send(res, 200, { ok: true, platform: st.platform || 'youtube', server, serverPlain: server.replace(/^rtmps:\/\/a\.rtmps\.youtube\.com:443\/live2$/, 'rtmp://a.rtmp.youtube.com/live2'), key: st.streamKey || '', piState: streamer.status.state })
+    }
     if (req.method === 'GET' && url.pathname === '/api/games') {
       try { return send(res, 200, { ok: true, games: await todaysGames() }) } catch (err) { return send(res, 200, { ok: false, error: err.message, games: [] }) }
     }
