@@ -65,7 +65,13 @@ Then open `http://<pi-name>:8080` on a phone: password (4–64 characters), the 
 | Picture far below 30 fps | the Pi or the camera can't keep up | Quality ▸ 720p |
 | The page does not answer | phone and Pi not on the same network | same Wi-Fi, or Tailscale on the phone |
 
-**After the match:** Stop on the page, unplug the power bank, charge it.
+**Recording:** with **Also record on the Pi** ticked (Stream tab), the Pi saves the same picture it
+streams, every frame, even when the upload stutters (about 2 GB per hour at 1080p; it skips
+recording below 2 GB free). If the internet drops, the recording goes on and the stream retries
+after 30 s (a new file part). **Recordings on the Pi** (Stream tab) lists them: Download, Delete.
+
+**After the match:** Stop on the page, download the recording if you want it, unplug the power
+bank, charge it.
 
 Any camera works that a laptop sees as a webcam (the Osmo Action 4/5/6, most action cams and USB
 webcams); a camera with only HDMI out needs an HDMI-to-USB capture dongle. The Pi takes H.264,
