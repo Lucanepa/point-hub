@@ -47,6 +47,7 @@ export const DEFAULTS = {
 export const QUALITY = {
   '720p': { SIZE: '1280x720', BITRATE: '2500k' },
   '1080p': { SIZE: '1920x1080', BITRATE: '4500k' },
+  '480p': { SIZE: '854x480', BITRATE: '800k' }, // weak mobile upload (away game 07.12: ~1 Mbit/s to YouTube)
 }
 
 // Where each platform takes a stream; the key goes after the slash. "other" = a full URL typed in.
@@ -68,7 +69,7 @@ const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a)
  * @param {{ overlayUrl?, platform?, server?, streamKey?, quality?, source? }} saved
  */
 export function buildConfig(env = {}, saved = {}) {
-  const cfg = { ...DEFAULTS, ...QUALITY[saved.quality === '720p' ? '720p' : '1080p'] }
+  const cfg = { ...DEFAULTS, ...QUALITY[QUALITY[saved.quality] ? saved.quality : '1080p'] }
   cfg.SCOREBUG_PNG = path.join(env.STATE_DIR || os.tmpdir(), 'scorebug.png') // the renderer replaces it, ffmpeg re-reads it
   // A: the LedBox's own scorebug (over Tailscale unless the console names another page);
   // B: OpenVolley's online scorebug for a game number or scoreboard code, when A can't be reached
