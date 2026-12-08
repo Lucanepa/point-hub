@@ -112,6 +112,7 @@
         <option value="720p">720p · 2.5 Mbit/s (safe)</option>
       </select>
     </label>
+    <label class="check" for="record"><input id="record" type="checkbox"> Also record on the Pi (a smooth copy, even when the stream stutters)</label>
     <label class="check" for="autoTitle"><input id="autoTitle" type="checkbox"> Name the YouTube broadcast after the game</label>
     <label for="game">Game for the title
       <select id="game"><option value="">From the LedBox (automatic)</option></select>
@@ -122,6 +123,13 @@
     <button class="ghost wide" type="button" id="ytDisconnect">Disconnect YouTube</button>
     <p class="msg" id="ytMsg" role="status"></p>
     <p class="msg" id="quickMsg" role="status"></p>
+  </section>
+
+  <section class="card" data-panel="stream">
+    <p class="eyebrow">Recordings on the Pi</p>
+    <p class="detail" style="font-size:13px" id="recFree">–</p>
+    <div id="recList" class="list"></div>
+    <p class="msg" id="recMsg" role="status"></p>
   </section>
 
   <!-- WI-FI -->
@@ -228,8 +236,8 @@
   function unlockPage() {
     document.body.classList.remove('locked')
     $('lockMsg').textContent = ''
-    poll(); loadWifi(); loadGames()
-    timers = [setInterval(poll, 2000), setInterval(loadWifi, 15000)]
+    poll(); loadWifi(); loadGames(); loadRecordings()
+    timers = [setInterval(poll, 2000), setInterval(loadWifi, 15000), setInterval(loadRecordings, 30000)]
   }
   $('lock').onsubmit = async (e) => {
     e.preventDefault()
@@ -267,8 +275,35 @@
   }
   $('game').onchange = () => save('quickMsg')
 
+  const gb = (b) => (b / 1e9).toFixed(b < 1e10 ? 1 : 0) + ' GB'
+  async function loadRecordings() {
+    try {
+      const r = await get('/api/recordings')
+      $('recFree').textContent = (r.freeBytes != null ? `${gb(r.freeBytes)} free on the card` : '') + (r.recordingNow ? ` · recording now: ${r.recordingNow}` : '')
+      $('recList').innerHTML = (r.recordings || []).map((x) => `<div class="net">
+        <span class="name">${esc(x.name.replace(/^(\d{4})-(\d{2})-(\d{2})_(\d{2})(\d{2})\d{2}\.mkv$/, '$3.$2.$1 $4:$5'))} <small style="color:var(--muted)">· ${gb(x.bytes)}</small></span>
+        <div class="row">
+          <button class="ghost" type="button" data-rec="link" data-name="${esc(x.name)}">Download</button>
+          <button class="ghost" type="button" data-rec="delete" data-name="${esc(x.name)}"${r.recordingNow === x.name ? ' disabled' : ''}>Delete</button>
+        </div></div>`).join('') || '<p class="detail">No recordings yet.</p>'
+    } catch { /* locked or offline */ }
+  }
+  $('recList').onclick = async (e) => {
+    const b = e.target.closest('[data-rec]'); if (!b) return
+    if (b.dataset.rec === 'delete') {
+      if (b.dataset.confirm !== '1') { b.dataset.confirm = '1'; b.textContent = 'Really delete?'; return }
+      const r = await api('/api/recordings/delete', { name: b.dataset.name })
+      $('recMsg').className = r.ok ? 'msg ok' : 'msg err'; $('recMsg').textContent = r.ok ? 'Deleted.' : (r.error || 'Could not delete')
+      return loadRecordings()
+    }
+    const r = await api('/api/recordings/link', { name: b.dataset.name })
+    if (!r.ok) { $('recMsg').className = 'msg err'; $('recMsg').textContent = r.error || 'No link'; return }
+    location.href = r.url // a one-off link, valid 30 minutes: the browser downloads the file
+  }
+
   const formValues = () => ({
     game: $('game').value,
+    record: $('record').checked,
     overlayUrl: $('overlayUrl').value.trim(),
     ovGame: $('ovGame').value.trim(),
     autoTitle: $('autoTitle').checked,
@@ -285,6 +320,7 @@
     $('overlayUrl').value = s.overlayUrl || ''
     $('ovGame').value = s.ovGame || ''
     $('autoTitle').checked = !!s.autoTitle
+    $('record').checked = !!s.record
     savedGame = s.game || ''
     if ([...$('game').options].some((o) => o.value === savedGame)) $('game').value = savedGame
     $('ytClientId').value = s.ytClientId || ''
@@ -312,6 +348,7 @@
   }
   $('form').onsubmit = (e) => { e.preventDefault(); save() }
   $('quality').onchange = () => save('quickMsg')
+  $('record').onchange = () => save('quickMsg')
   $('autoTitle').onchange = () => save('quickMsg')
   $('start').onclick = async () => {
     $('start').disabled = true

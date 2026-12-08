@@ -1,7 +1,7 @@
 // node streampi/streampi-selftest.mjs — the pure parts of streampi.js: settings, camera and sound
 // card picking, ffmpeg's arguments. No camera, no ffmpeg, no browser.
 import assert from 'node:assert/strict'
-import { CONSOLE_PASS_RE, todaysGames, pickedGame, zurichIso, ytScheduleBroadcast, buildConfig, missing, maskOutput, cleanSettings, publicSettings, pickVideoDevice, pickAudioCard, ffmpegArgs, overlayRegion, pickInputFormat, LEDBOX_TAILNET, makeTitle, ytSetLiveTitle, ytDevicePoll, splitTerse, bestNetwork, goproAddress, GOPRO_UDP } from './streampi.js'
+import { RECORDING_RE, CONSOLE_PASS_RE, todaysGames, pickedGame, zurichIso, ytScheduleBroadcast, buildConfig, missing, maskOutput, cleanSettings, publicSettings, pickVideoDevice, pickAudioCard, ffmpegArgs, overlayRegion, pickInputFormat, LEDBOX_TAILNET, makeTitle, ytSetLiveTitle, ytDevicePoll, splitTerse, bestNetwork, goproAddress, GOPRO_UDP } from './streampi.js'
 
 // settings → one stream: YouTube by default, the key after the slash, 1080p unless 720p
 const cfg = buildConfig({}, { overlayUrl: 'http://192.168.5.1:8890/overlay', streamKey: 'abcd-1234' })
@@ -197,6 +197,16 @@ assert.equal(zurichIso('2026-07-01', '20:00'), '2026-07-01T18:00:00.000Z')
   assert.equal(calls[1][2].contentDetails.enableAutoStart, true)
   assert.match(calls[2][1], /bind\?id=B9&.*streamId=S1/, 'bound to the stream of the saved key')
   await assert.rejects(ytScheduleBroadcast('tok', { title: 'x', startIso: 'x', streamKey: 'missing' }, fake), /not one of this channel/)
+}
+
+// record + stream: one encode, a tee to the platform (non-blocking fifo, drops on a slow line) and a matroska file
+{
+  const live = ffmpegArgs({ ...cfg, OUTPUT: 'rtmps://a.rtmps.youtube.com:443/live2/abc', RECORD_FILE: '/x/recordings/2026-12-07_204500.mkv' }, { video: 'test', audioCard: null, pi4: false }).join(' ')
+  assert.match(live, /-f tee \[f=flv:onfail=ignore:use_fifo=1:fifo_options=drop_pkts_on_overflow=1\]rtmps:\/\/a\.rtmps\.youtube\.com:443\/live2\/abc\|\[f=matroska\]\/x\/recordings\/2026-12-07_204500\.mkv/)
+  assert.match(live, /-flags:v \+global_header/)
+  const plain = ffmpegArgs({ ...cfg, OUTPUT: 'rtmps://a.rtmps.youtube.com:443/live2/abc', RECORD_FILE: '' }, { video: 'test', audioCard: null, pi4: false }).join(' ')
+  assert.ok(!plain.includes('-f tee') && plain.endsWith('-f flv rtmps://a.rtmps.youtube.com:443/live2/abc'))
+  assert.ok(RECORDING_RE.test('2026-12-07_204500.mkv') && !RECORDING_RE.test('../settings.json') && !RECORDING_RE.test('2026-12-07_204500.mkv/x'))
 }
 
 // console password: letters, digits and symbols (it travels in a header: printable ASCII only)

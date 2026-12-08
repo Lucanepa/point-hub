@@ -21,6 +21,7 @@
 // over the console (tests write to a file with OUTPUT=/tmp/x.mkv DURATION=30).
 
 import fs from 'node:fs'
+import crypto from 'node:crypto'
 import os from 'node:os'
 import http from 'node:http'
 import path from 'node:path'
@@ -81,6 +82,7 @@ export function buildConfig(env = {}, saved = {}) {
   const server = saved.platform === 'other' ? (saved.server || '') : (PLATFORMS[saved.platform] || PLATFORMS.youtube)
   cfg.OUTPUT = server && saved.streamKey ? `${server.replace(/\/+$/, '')}/${saved.streamKey}` : (saved.platform === 'other' ? server : '')
   if (saved.source === 'test') cfg.VIDEO_DEVICE = 'test'
+  cfg.RECORD = saved.record === true
   for (const k of [...Object.keys(DEFAULTS), 'SIZE', 'BITRATE', 'OVERLAY_URL', 'OUTPUT', 'DURATION', 'CHROME_PATH', 'DECODER', 'OVERLAY_REGION', 'FALLBACK_URL']) {
     if (env[k] != null && env[k] !== '') cfg[k] = String(env[k])
   }
@@ -283,7 +285,21 @@ export function ffmpegArgs(cfg, hw) {
   args.push('-b:v', bitrate, '-maxrate', bitrate, '-bufsize', bufsize, '-g', gop, '-keyint_min', gop, '-sc_threshold', '0',
     '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2')
   if (cfg.DURATION) args.push('-t', cfg.DURATION)
-  if (/^rtmps?:\/\//i.test(cfg.OUTPUT)) args.push('-f', 'flv', cfg.OUTPUT)
+  const live = /^rtmps?:\/\//i.test(cfg.OUTPUT)
+  if (live && cfg.RECORD_FILE) {
+    // One encode, two outputs: the platform through a buffer that drops packets when the upload
+    // stalls (never blocking the encoder), and the file with every frame. The recording stays smooth
+    // even when the stream stutters (away game 07.12: ~1 Mbit/s to YouTube). Matroska survives a cut.
+    if (/[|[\]]/.test(cfg.OUTPUT + cfg.RECORD_FILE)) throw new Error('stream address or recording path has a | [ or ]')
+    // shortcut: a stream server that accepts but never answers makes ffmpeg hang at the end (the trailer
+    // waits for the fifo thread); stop()'s SIGKILL after 5 s ends it and the file loses its last ~2 s.
+    // Fine for a game; a protocol rw_timeout on the tee slave would fix it properly.
+    // only drop_pkts: the fifo's own recovery options leak to the flv muxer on a reconnect ("Unknown option
+    // recover_any_error", tested 08.12); a lost connection is handled by restarting ffmpeg instead
+    const fifo = 'drop_pkts_on_overflow=1'
+    args.push('-flags:v', '+global_header', '-flags:a', '+global_header',
+      '-f', 'tee', `[f=flv:onfail=ignore:use_fifo=1:fifo_options=${fifo}]${cfg.OUTPUT}|[f=matroska]${cfg.RECORD_FILE}`)
+  } else if (live) args.push('-f', 'flv', cfg.OUTPUT)
   else args.push('-y', cfg.OUTPUT)
   return args
 }
@@ -358,6 +374,16 @@ export async function ytSetLiveTitle(accessToken, title, fetchImpl = fetch) {
   const u = await fetchImpl(`${api}?part=snippet`, { method: 'PUT', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify({ id: item.id, snippet }) })
   if (!u.ok) { const uj = await u.json().catch(() => ({})); throw new Error(uj.error?.message || `HTTP ${u.status}`) }
   return 'renamed'
+}
+
+export const recordingsDir = (env = process.env) => path.join(env.STATE_DIR || os.tmpdir(), 'recordings')
+export const RECORDING_RE = /^\d{4}-\d{2}-\d{2}_\d{6}\.mkv$/
+export function listRecordings(dir) {
+  try {
+    return fs.readdirSync(dir).filter((n) => RECORDING_RE.test(n))
+      .map((n) => { const st = fs.statSync(path.join(dir, n)); return { name: n, bytes: st.size, modified: st.mtimeMs } })
+      .sort((a, b) => b.modified - a.modified)
+  } catch { return [] }
 }
 
 /** "2026-12-07" + "20:45" (Zurich wall clock) → ISO UTC, DST-correct. */
@@ -438,7 +464,14 @@ export function makeStreamer({ env = process.env, getSettings = () => ({}) } = {
         let page = await ctx.newPage()
         let timer = null
         let busy = false
+        // Only the see-through first frame and a page that really loaded are captured: while a page fails,
+        // Chromium shows its own error page, which would land in the stream's corner and, being opaque,
+        // switch the PNG format mid-stream (ffmpeg's filter then stops with EINVAL; seen 08.12).
+        let loaded = false
+        let first = true
         const capture = async () => {
+          if (!first && !loaded) return
+          first = false
           if (busy) { timer = setTimeout(capture, 100); return }
           busy = true
           try {
@@ -480,6 +513,7 @@ export function makeStreamer({ env = process.env, getSettings = () => ({}) } = {
           }
         }
         if (!source) throw lastErr || new Error('no score page answered')
+        loaded = true
         r.overlayUsed = used
         r.page = page
         r.source = source
@@ -522,6 +556,23 @@ export function makeStreamer({ env = process.env, getSettings = () => ({}) } = {
     status.sound = audioCard
     const input = video !== 'test' && !/^udp:/.test(video) && r.cfg.INPUT_FORMAT === 'auto' ? pickInputFormat(probeFormats(video), r.cfg.SIZE) : null
     if (input) log(`camera: ${input.format} ${input.size}`)
+    // a new file for every ffmpeg start (a restart after a stall starts the next part)
+    r.cfg.RECORD_FILE = ''
+    status.recording = null
+    if (r.cfg.RECORD && /^rtmps?:\/\//i.test(r.cfg.OUTPUT)) {
+      const dir = recordingsDir(env)
+      try {
+        fs.mkdirSync(dir, { recursive: true })
+        const fsInfo = fs.statfsSync(dir)
+        if (fsInfo.bavail * fsInfo.bsize < 2e9) log('record: less than 2 GB free on the card, streaming without recording')
+        else {
+          const stamp = new Date().toLocaleString('sv-SE', { timeZone: 'Europe/Zurich' }).replace(' ', '_').replace(/:/g, '').slice(0, 17)
+          r.cfg.RECORD_FILE = path.join(dir, `${stamp}.mkv`)
+          status.recording = path.basename(r.cfg.RECORD_FILE)
+          log('record: also recording to', r.cfg.RECORD_FILE)
+        }
+      } catch (err) { log('record: not recording:', err.message) }
+    }
     const args = ffmpegArgs(r.cfg, { video, audioCard, pi4: isPi4(), input })
     log(`stream: ${video}${audioCard ? ` + sound ${audioCard}` : ' (no sound card: silence)'} → ${maskOutput(r.cfg.OUTPUT)}`)
     Object.assign(status, { state: 'starting', detail: 'Connecting…' })
@@ -550,9 +601,21 @@ export function makeStreamer({ env = process.env, getSettings = () => ({}) } = {
       }
     })
     let tail = ''
-    ff.stderr.on('data', (b) => { tail = (tail + b.toString()).slice(-2000) })
+    let reconnect = null
+    ff.stderr.on('data', (b) => {
+      const chunk = b.toString()
+      tail = (tail + chunk).slice(-2000)
+      // stream + record: the platform branch gave up (connection lost); the file keeps going until a
+      // restart in 30 s brings the stream back (and starts the next recording part)
+      if (r.cfg.RECORD_FILE && !reconnect && /Slave muxer #\d+ failed/.test(chunk)) {
+        log('stream: connection to the platform lost, recording continues; reconnecting in 30 s')
+        status.detail = 'Stream connection lost: still recording, reconnecting in 30 s'
+        reconnect = setTimeout(() => { if (!r.stop && r.ff === ff) ff.kill('SIGINT') }, 30000)
+      }
+    })
     ff.on('exit', (code) => {
       clearInterval(watchdog)
+      clearTimeout(reconnect)
       r.ff = null
       if (r.stop) return
       if (code === 0 && r.cfg.DURATION) { log('stream: done'); stop(); return }
@@ -624,7 +687,7 @@ export function makeStreamer({ env = process.env, getSettings = () => ({}) } = {
     }
     r.browser?.close().catch(() => {})
     run = null
-    Object.assign(status, { state: 'stopped', detail: '', overlay: 'off', overlaySource: null, since: null, fps: null, bitrate: null, speed: null })
+    Object.assign(status, { recording: null, state: 'stopped', detail: '', overlay: 'off', overlaySource: null, since: null, fps: null, bitrate: null, speed: null })
     log('stream: stopped')
   }
 
@@ -717,7 +780,7 @@ export const wifi = {
 
 // ── settings + console ──────────────────────────────────────────────────────────────────────
 
-const SETTING_KEYS = ['game', 'overlayUrl', 'ovGame', 'platform', 'server', 'streamKey', 'quality', 'source', 'autostart', 'autoTitle', 'ytClientId', 'ytClientSecret']
+const SETTING_KEYS = ['game', 'record', 'overlayUrl', 'ovGame', 'platform', 'server', 'streamKey', 'quality', 'source', 'autostart', 'autoTitle', 'ytClientId', 'ytClientSecret']
 const SECRET_KEYS = ['streamKey', 'ytClientSecret'] // an empty field keeps the saved value
 
 export function cleanSettings(body, prev = {}) {
@@ -726,7 +789,7 @@ export function cleanSettings(body, prev = {}) {
     if (!(k in (body || {}))) continue
     const v = body[k]
     if (SECRET_KEYS.includes(k) && (v == null || v === '')) continue // empty = keep the saved key
-    if (k === 'autostart' || k === 'autoTitle') out[k] = v === true
+    if (k === 'autostart' || k === 'autoTitle' || k === 'record') out[k] = v === true
     else out[k] = String(v ?? '').trim().slice(0, 500)
   }
   if (out.platform && !['youtube', 'twitch', 'facebook', 'other'].includes(out.platform)) out.platform = 'youtube'
@@ -798,11 +861,24 @@ function main() {
     req.on('end', () => { try { resolve(JSON.parse(b || '{}')) } catch { resolve(null) } })
   })
 
+  const dlTokens = new Map() // one-off download links for recordings
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x')
     if (req.method === 'GET' && url.pathname === '/') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
       return res.end(page)
+    }
+    // A recording download: a browser cannot send the password header, so the page asks for a link
+    // first (POST /api/recordings/link) that carries a one-off token, valid 30 minutes.
+    if (req.method === 'GET' && url.pathname.startsWith('/rec/')) {
+      const name = decodeURIComponent(url.pathname.slice(5))
+      const t = dlTokens.get(url.searchParams.get('t') || '')
+      if (!t || t.name !== name || t.until < Date.now() || !RECORDING_RE.test(name)) return send(res, 403, { error: 'link expired: ask the page for a new one' })
+      const file = path.join(recordingsDir(), name)
+      let st
+      try { st = fs.statSync(file) } catch { return send(res, 404, { error: 'not found' }) }
+      res.writeHead(200, { 'content-type': 'video/x-matroska', 'content-length': st.size, 'content-disposition': `attachment; filename="${name}"`, 'cache-control': 'no-store' })
+      return fs.createReadStream(file).pipe(res)
     }
     if (!url.pathname.startsWith('/api/') || !['GET', 'POST'].includes(req.method)) return send(res, 404, { error: 'not found' })
     // everything under /api needs the password, reading too: the console is on the internet (stream.kscw.ch)
@@ -822,6 +898,12 @@ function main() {
       const server = st.platform === 'other' ? (st.server || '') : (PLATFORMS[st.platform] || PLATFORMS.youtube)
       return send(res, 200, { ok: true, platform: st.platform || 'youtube', server, serverPlain: server.replace(/^rtmps:\/\/a\.rtmps\.youtube\.com:443\/live2$/, 'rtmp://a.rtmp.youtube.com/live2'), key: st.streamKey || '', piState: streamer.status.state })
     }
+    if (req.method === 'GET' && url.pathname === '/api/recordings') {
+      const dir = recordingsDir()
+      let freeBytes = null
+      try { const i = fs.statfsSync(fs.existsSync(dir) ? dir : stateDir); freeBytes = i.bavail * i.bsize } catch { /* unknown */ }
+      return send(res, 200, { ok: true, recordings: listRecordings(dir), freeBytes, recordingNow: streamer.status.recording || null })
+    }
     if (req.method === 'GET' && url.pathname === '/api/games') {
       try { return send(res, 200, { ok: true, games: await todaysGames() }) } catch (err) { return send(res, 200, { ok: false, error: err.message, games: [] }) }
     }
@@ -840,6 +922,20 @@ function main() {
     if (url.pathname === '/api/stop') { streamer.stop(); return send(res, 200, { ok: true }) }
     if (url.pathname === '/api/overlay/retry') return send(res, 200, streamer.retryOverlay())
     if (url.pathname === '/api/pin') return send(res, 200, { ok: true }) // only checks the password
+    if (url.pathname === '/api/recordings/link' || url.pathname === '/api/recordings/delete') {
+      const body = await readBody(req)
+      const name = String(body?.name || '')
+      if (!RECORDING_RE.test(name) || !fs.existsSync(path.join(recordingsDir(), name))) return send(res, 404, { error: 'no such recording' })
+      if (url.pathname.endsWith('/delete')) {
+        if (streamer.status.recording === name) return send(res, 409, { error: 'this file is being recorded right now' })
+        fs.unlinkSync(path.join(recordingsDir(), name)); log('record: deleted', name)
+        return send(res, 200, { ok: true })
+      }
+      const tok = crypto.randomBytes(24).toString('base64url')
+      dlTokens.set(tok, { name, until: Date.now() + 30 * 60000 })
+      for (const [k, v] of dlTokens) if (v.until < Date.now()) dlTokens.delete(k)
+      return send(res, 200, { ok: true, url: `/rec/${encodeURIComponent(name)}?t=${tok}` })
+    }
     if (url.pathname === '/api/youtube/schedule' || url.pathname === '/api/youtube/upcoming') {
       const s = readSettings()
       if (!s.ytRefresh || !s.ytClientId || !s.ytClientSecret) return send(res, 400, { error: 'Connect YouTube first' })
