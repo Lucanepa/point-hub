@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#e2001a">
+<title>Stream Pi</title>
+<style>
+  /* Served by the Stream Pi itself, offline: system fonts, no CDN. Volleyball style: stone, white cards, one red. */
+  :root {
+    --bg: #f5f5f4; --card: #fff; --line: #e7e5e4; --fg: #1c1917; --muted: #57534e; --faint: #a8a29e;
+    --red: #e2001a; --red-hover: #be0014; --dark: #0f172a; --ok: #047857; --warn: #b45309; --err: #b91c1c;
+    --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.45 var(--font); }
+  main { max-width: 560px; margin: 0 auto; padding: 16px max(16px, env(safe-area-inset-right)) 40px max(16px, env(safe-area-inset-left)); display: flex; flex-direction: column; gap: 14px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  h1 { font-size: 20px; margin: 0; letter-spacing: -0.01em; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+  .eyebrow { font-size: 11px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--faint); margin: 0; }
+  .pill { font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: #e7e5e4; color: var(--muted); }
+  .pill[data-state="live"] { background: #dcfce7; color: var(--ok); }
+  .pill[data-state="starting"], .pill[data-state="waiting"], .pill[data-state="retrying"] { background: #fef3c7; color: var(--warn); }
+  .big { font-size: 26px; font-weight: 700; margin: 0; }
+  .detail { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+  .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 16px; margin: 0; font-size: 13px; }
+  .facts dt { color: var(--faint); }
+  .facts dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  button { font: inherit; font-weight: 600; border-radius: 12px; border: 1px solid transparent; min-height: 44px; padding: 0 16px; cursor: pointer; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  .primary { background: var(--red); color: #fff; flex: 1; }
+  .primary:hover:not(:disabled) { background: var(--red-hover); }
+  .dark { background: var(--dark); color: #fff; flex: 1; }
+  .ghost { background: #fff; border-color: var(--line); color: var(--muted); min-height: 36px; font-size: 13px; padding: 0 12px; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; color: var(--muted); }
+  input, select { font: inherit; font-size: 16px; color: var(--fg); background: #fff; border: 1px solid #d6d3d1; border-radius: 10px; min-height: 44px; padding: 0 12px; width: 100%; }
+  .check { flex-direction: row; align-items: center; gap: 10px; font-weight: 500; color: var(--fg); }
+  .check input { width: 20px; min-height: 20px; }
+  .hint { font-size: 12px; font-weight: 400; color: var(--faint); }
+  .msg { margin: 0; font-size: 13px; min-height: 1.2em; }
+  .msg.err { color: var(--err); }
+  .msg.ok { color: var(--ok); }
+  [hidden] { display: none !important; }
+  /* access screen: until the password is right, only the header and the password card show */
+  body.locked main > :not(header):not(#lock), body.locked #pill, body.locked #logout { display: none !important; }
+  body:not(.locked) #lock { display: none; }
+  .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; background: #e7e5e4; border-radius: 12px; padding: 4px; }
+  .tabs button { min-height: 40px; background: transparent; color: var(--muted); border-radius: 9px; padding: 0 8px; }
+  .tabs button[aria-selected="true"] { background: #fff; color: var(--fg); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08); }
+  .card > .primary, .card > .dark, .wide { width: 100%; flex: none; }
+  .list { display: flex; flex-direction: column; }
+  .net { padding: 10px 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+  .net:first-child { border-top: 0; padding-top: 0; }
+  .net .name { font-weight: 600; overflow-wrap: anywhere; }
+  .net .name small { font-weight: 500; color: var(--ok); }
+  .net .row button { flex: 1; }
+  .okbox { margin: 0; min-height: 44px; display: flex; align-items: center; justify-content: center; border-radius: 12px; background: #dcfce7; color: var(--ok); font-weight: 600; }
+  .link { background: none; border: 0; padding: 0; font-size: 13px; color: var(--muted); text-decoration: underline; cursor: pointer; width: auto; }
+</style>
+</head>
+<body class="locked">
+<main>
+  <header>
+    <h1>Stream Pi</h1>
+    <div class="row" style="align-items:center;gap:12px">
+      <span class="pill" id="pill" data-state="stopped">Stopped</span>
+      <button class="link" id="logout" type="button">Lock</button>
+    </div>
+  </header>
+
+  <form class="card" id="lock">
+    <p class="eyebrow">Console password</p>
+    <label for="pin">Password<input id="pin" type="password" autocomplete="current-password" maxlength="64" required></label>
+    <button class="dark" id="unlock" type="submit">Open</button>
+    <p class="msg" id="lockMsg" role="status"></p>
+  </form>
+
+  <nav class="tabs" role="tablist" aria-label="Sections">
+    <button type="button" role="tab" data-tab="stream" aria-selected="true">Stream</button>
+    <button type="button" role="tab" data-tab="wifi" aria-selected="false">Wi-Fi</button>
+    <button type="button" role="tab" data-tab="adv" aria-selected="false">Advanced</button>
+  </nav>
+
+  <!-- STREAM -->
+  <section class="card" data-panel="stream" aria-live="polite">
+    <p class="eyebrow">Stream</p>
+    <p class="big" id="state">Stopped</p>
+    <p class="detail" id="detail"></p>
+    <dl class="facts">
+      <dt>Camera</dt><dd id="fCamera">–</dd>
+      <dt>Sound</dt><dd id="fSound">–</dd>
+      <dt>Score</dt><dd id="fOverlay">–</dd>
+      <dt>Picture</dt><dd id="fRate">–</dd>
+      <dt>Live for</dt><dd id="fSince">–</dd>
+      <dt>YouTube title</dt><dd id="fTitle">–</dd>
+      <dt>Sending to</dt><dd id="fOut">–</dd>
+    </dl>
+  </section>
+  <section class="card" data-panel="stream">
+    <button class="primary" id="start" type="button">Start stream</button>
+    <button class="dark" id="stop" type="button">Stop stream</button>
+    <button class="ghost wide" id="scoreRetry" type="button">Connect score (LedBox)</button>
+    <p class="msg" id="runMsg" role="status"></p>
+  </section>
+  <section class="card" data-panel="stream">
+    <label for="quality">Quality
+      <select id="quality">
+        <option value="1080p">1080p · 4.5 Mbit/s upload</option>
+        <option value="720p">720p · 2.5 Mbit/s (safe)</option>
+      </select>
+    </label>
+    <label class="check" for="record"><input id="record" type="checkbox"> Also record on the Pi (a smooth copy, even when the stream stutters)</label>
+    <label class="check" for="autoTitle"><input id="autoTitle" type="checkbox"> Name the YouTube broadcast after the game</label>
+    <label for="game">Game for the title
+      <select id="game"><option value="">From the LedBox (automatic)</option></select>
+      <span class="hint">Today's club games from kscw.ch. Pick one for away games (no LedBox).</span>
+    </label>
+    <p class="okbox" id="ytOk" hidden>YouTube connected</p>
+    <button class="ghost wide" type="button" id="ytConnect">Connect YouTube</button>
+    <button class="ghost wide" type="button" id="ytDisconnect">Disconnect YouTube</button>
+    <p class="msg" id="ytMsg" role="status"></p>
+    <p class="msg" id="quickMsg" role="status"></p>
+  </section>
+
+  <section class="card" data-panel="stream">
+    <p class="eyebrow">Recordings on the Pi</p>
+    <p class="detail" style="font-size:13px" id="recFree">–</p>
+    <div id="recList" class="list"></div>
+    <p class="msg" id="recMsg" role="status"></p>
+  </section>
+
+  <!-- WI-FI -->
+  <section class="card" data-panel="wifi" hidden>
+    <p class="eyebrow">Now</p>
+    <p class="big" style="font-size:18px" id="wifiNow">–</p>
+    <p class="detail" style="font-size:13px">A network cable (LAN socket) always wins over Wi-Fi.</p>
+  </section>
+  <section class="card" data-panel="wifi" hidden>
+    <p class="eyebrow">Saved networks, best first</p>
+    <p class="detail" style="font-size:13px">The Pi moves to a better saved network in range by itself, but never during a stream.</p>
+    <div id="wifiSaved" class="list"></div>
+  </section>
+  <section class="card" data-panel="wifi" hidden>
+    <p class="eyebrow">Join a network</p>
+    <button class="ghost wide" type="button" id="wifiScan">Scan for networks</button>
+    <label for="wifiSsid">Network<select id="wifiSsid"><option value="">Press Scan…</option></select></label>
+    <label for="wifiPw">Password (empty for an open network)<input id="wifiPw" type="password" autocomplete="off"></label>
+    <button class="dark" type="button" id="wifiJoin">Join</button>
+    <p class="msg" id="wifiMsg" role="status"></p>
+  </section>
+  <section class="card" data-panel="wifi" hidden>
+    <p class="eyebrow">Wi-Fi with a login page (Free_WLAN_KTZH, hotels…)</p>
+    <p class="detail" style="font-size:13px">The Pi has no screen for a login page. Use the travel router (GL.iNet): let it join that Wi-Fi, connect your phone to the router, and do the login (SMS code) on your phone. The router and the Pi are then online. The Pi joins the router's own Wi-Fi by itself.</p>
+  </section>
+
+  <!-- ADVANCED -->
+  <form class="card" id="form" data-panel="adv" hidden>
+    <p class="eyebrow">Score</p>
+    <label for="overlayUrl">Score page address
+      <input id="overlayUrl" type="url" placeholder="http://ledbox-c0270:8890/overlay" autocomplete="off">
+      <span class="hint">Empty = the hall LedBox over Tailscale, then over the network cable (192.168.5.1).</span>
+    </label>
+    <button class="ghost wide" type="button" data-fill="">LedBox (Tailscale, then cable)</button>
+    <button class="ghost wide" type="button" data-fill="http://192.168.5.1:8890/overlay">LedBox (cable only)</button>
+    <label for="ovGame">Backup: OpenVolley game number or scoreboard code
+      <input id="ovGame" type="text" autocomplete="off" placeholder="e.g. 12345 or ABCD-2345">
+      <span class="hint">Used when the LedBox can't be reached (the scorer must be online).</span>
+    </label>
+
+    <p class="eyebrow" style="margin-top:8px">Destination</p>
+    <label for="platform">Send to
+      <select id="platform">
+        <option value="youtube">YouTube</option>
+        <option value="twitch">Twitch</option>
+        <option value="facebook">Facebook</option>
+        <option value="other">Other (RTMP address)</option>
+      </select>
+    </label>
+    <label for="server" id="serverRow" hidden>RTMP address
+      <input id="server" type="text" placeholder="rtmp://server/app" autocomplete="off">
+    </label>
+    <label for="streamKey">Stream key
+      <input id="streamKey" type="password" autocomplete="off">
+      <span class="hint" id="keyHint">From YouTube Studio ▸ Go live ▸ Stream. Never shown again once saved.</span>
+    </label>
+
+    <p class="eyebrow" style="margin-top:8px">Picture</p>
+    <label for="source">Source
+      <select id="source">
+        <option value="camera">Camera</option>
+        <option value="test">Test pattern (no camera)</option>
+      </select>
+    </label>
+    <label class="check" for="autostart"><input id="autostart" type="checkbox"> Start by itself after a power cut</label>
+
+    <p class="eyebrow" style="margin-top:8px">Google (YouTube title)</p>
+    <p class="detail" style="font-size:13px" id="ytBuiltInNote">Leave empty to use the club's built-in Google client.</p>
+    <label for="ytClientId">Google client ID<input id="ytClientId" type="text" autocomplete="off"></label>
+    <label for="ytClientSecret">Google client secret
+      <input id="ytClientSecret" type="password" autocomplete="off">
+      <span class="hint">OAuth client of type "TVs and Limited Input devices". Never shown again once saved.</span>
+    </label>
+
+    <button class="dark" type="submit">Save</button>
+    <p class="msg" id="formMsg" role="status"></p>
+  </form>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id)
+  const STATES = { stopped: 'Stopped', starting: 'Starting…', live: 'Live', waiting: 'Waiting for the camera', retrying: 'Trying again' }
+  let pin = ''
+  try { pin = sessionStorage.getItem('streampi-pin') || '' } catch { /* private window */ }
+  let filled = false
+
+  // every call carries the password; a 401/403/429 locks the page again
+  async function call(path, body, method = 'POST') {
+    const res = await fetch(path, { method, cache: 'no-store', headers: { 'content-type': 'application/json', 'x-pin': pin }, body: method === 'POST' ? JSON.stringify(body || {}) : undefined })
+    const data = await res.json().catch(() => ({}))
+    if (res.status === 401 || res.status === 429 || res.status === 403) { lock(data.error); throw new Error('locked') }
+    return { ok: res.ok && data.ok !== false, ...data }
+  }
+  const api = (path, body) => call(path, body).catch(() => ({ ok: false, error: '' }))
+  const get = (path) => call(path, null, 'GET')
+  let timers = []
+  function lock(text) {
+    document.body.classList.add('locked')
+    timers.forEach(clearInterval); timers = []
+    try { sessionStorage.removeItem('streampi-pin') } catch { /* private window */ }
+    $('lockMsg').textContent = text || ''
+    $('lockMsg').className = 'msg err'
+    $('pin').focus()
+  }
+  function unlockPage() {
+    document.body.classList.remove('locked')
+    $('lockMsg').textContent = ''
+    poll(); loadWifi(); loadGames(); loadRecordings()
+    timers = [setInterval(poll, 2000), setInterval(loadWifi, 15000), setInterval(loadRecordings, 30000)]
+  }
+  $('lock').onsubmit = async (e) => {
+    e.preventDefault()
+    pin = $('pin').value.trim()
+    $('lockMsg').className = 'msg'; $('lockMsg').textContent = 'Checking…'
+    const r = await api('/api/pin')
+    $('pin').value = ''
+    if (!r.ok) return // lock() already wrote why
+    try { sessionStorage.setItem('streampi-pin', pin) } catch { /* private window */ }
+    unlockPage()
+  }
+  $('logout').onclick = () => { pin = ''; lock('') }
+
+  // tabs (remembered on this phone)
+  function showTab(name) {
+    document.querySelectorAll('[data-panel]').forEach((el) => { el.hidden = el.dataset.panel !== name })
+    document.querySelectorAll('[data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === name)))
+    try { localStorage.setItem('streampi-tab', name) } catch { /* private window */ }
+    if (name === 'wifi' && !document.body.classList.contains('locked')) loadWifi()
+  }
+  document.querySelectorAll('[data-tab]').forEach((b) => { b.onclick = () => showTab(b.dataset.tab) })
+  let firstTab = 'stream'
+  try { firstTab = localStorage.getItem('streampi-tab') || 'stream' } catch { /* private window */ }
+  showTab(['stream', 'wifi', 'adv'].includes(firstTab) ? firstTab : 'stream')
+
+  // today's club games for the YouTube title (value: { date, home, away } as JSON)
+  let savedGame = ''
+  async function loadGames() {
+    try {
+      const r = await get('/api/games')
+      const opts = (r.games || []).map((g) => { const v = JSON.stringify({ date: g.date, home: g.home, away: g.away }); return `<option value="${esc(v)}">${esc(`${g.time} · ${g.home} – ${g.away}`)}</option>` })
+      $('game').innerHTML = '<option value="">From the LedBox (automatic)</option>' + opts.join('')
+      if ([...$('game').options].some((o) => o.value === savedGame)) $('game').value = savedGame
+    } catch { /* locked or offline: the automatic choice stays */ }
+  }
+  $('game').onchange = () => save('quickMsg')
+
+  const gb = (b) => (b / 1e9).toFixed(b < 1e10 ? 1 : 0) + ' GB'
+  async function loadRecordings() {
+    try {
+      const r = await get('/api/recordings')
+      $('recFree').textContent = (r.freeBytes != null ? `${gb(r.freeBytes)} free on the card` : '') + (r.recordingNow ? ` · recording now: ${r.recordingNow}` : '')
+      $('recList').innerHTML = (r.recordings || []).map((x) => `<div class="net">
+        <span class="name">${esc(x.name.replace(/^(\d{4})-(\d{2})-(\d{2})_(\d{2})(\d{2})\d{2}\.mkv$/, '$3.$2.$1 $4:$5'))} <small style="color:var(--muted)">· ${gb(x.bytes)}</small></span>
+        <div class="row">
+          <button class="ghost" type="button" data-rec="link" data-name="${esc(x.name)}">Download</button>
+          <button class="ghost" type="button" data-rec="delete" data-name="${esc(x.name)}"${r.recordingNow === x.name ? ' disabled' : ''}>Delete</button>
+        </div></div>`).join('') || '<p class="detail">No recordings yet.</p>'
+    } catch { /* locked or offline */ }
+  }
+  $('recList').onclick = async (e) => {
+    const b = e.target.closest('[data-rec]'); if (!b) return
+    if (b.dataset.rec === 'delete') {
+      if (b.dataset.confirm !== '1') { b.dataset.confirm = '1'; b.textContent = 'Really delete?'; return }
+      const r = await api('/api/recordings/delete', { name: b.dataset.name })
+      $('recMsg').className = r.ok ? 'msg ok' : 'msg err'; $('recMsg').textContent = r.ok ? 'Deleted.' : (r.error || 'Could not delete')
+      return loadRecordings()
+    }
+    const r = await api('/api/recordings/link', { name: b.dataset.name })
+    if (!r.ok) { $('recMsg').className = 'msg err'; $('recMsg').textContent = r.error || 'No link'; return }
+    location.href = r.url // a one-off link, valid 30 minutes: the browser downloads the file
+  }
+
+  const formValues = () => ({
+    game: $('game').value,
+    record: $('record').checked,
+    overlayUrl: $('overlayUrl').value.trim(),
+    ovGame: $('ovGame').value.trim(),
+    autoTitle: $('autoTitle').checked,
+    ytClientId: $('ytClientId').value.trim(),
+    ytClientSecret: $('ytClientSecret').value.trim(),
+    platform: $('platform').value,
+    server: $('server').value.trim(),
+    streamKey: $('streamKey').value.trim(),
+    quality: $('quality').value,
+    source: $('source').value,
+    autostart: $('autostart').checked,
+  })
+  function fill(s) {
+    $('overlayUrl').value = s.overlayUrl || ''
+    $('ovGame').value = s.ovGame || ''
+    $('autoTitle').checked = !!s.autoTitle
+    $('record').checked = !!s.record
+    savedGame = s.game || ''
+    if ([...$('game').options].some((o) => o.value === savedGame)) $('game').value = savedGame
+    $('ytClientId').value = s.ytClientId || ''
+    $('ytClientSecret').placeholder = s.ytClientSecretSet ? 'Saved (leave empty to keep it)' : ''
+    $('platform').value = s.platform || 'youtube'
+    $('server').value = s.server || ''
+    $('quality').value = s.quality || '1080p'
+    $('source').value = s.source || 'camera'
+    $('autostart').checked = !!s.autostart
+    $('streamKey').placeholder = s.streamKeySet ? 'Saved (leave empty to keep it)' : ''
+    $('serverRow').hidden = $('platform').value !== 'other'
+    $('ytBuiltInNote').textContent = s.ytBuiltIn
+      ? "The club's Google client is built in: just press Connect YouTube on the Stream tab. Fill these in only to use another one."
+      : 'No built-in Google client on this Pi yet: enter one here (see the README), then Connect YouTube on the Stream tab.'
+  }
+  $('platform').onchange = () => { $('serverRow').hidden = $('platform').value !== 'other' }
+  document.querySelectorAll('[data-fill]').forEach((b) => { b.onclick = () => { $('overlayUrl').value = b.dataset.fill; $('overlayUrl').focus() } })
+
+  async function save(msg = 'formMsg') {
+    const r = await api('/api/settings', formValues())
+    $(msg).textContent = r.ok ? 'Saved.' : (r.error || 'Could not save')
+    $(msg).className = r.ok ? 'msg ok' : 'msg err'
+    if (r.ok) { $('streamKey').value = ''; $('ytClientSecret').value = ''; fill(r.settings) }
+    return r.ok
+  }
+  $('form').onsubmit = (e) => { e.preventDefault(); save() }
+  $('quality').onchange = () => save('quickMsg')
+  $('record').onchange = () => save('quickMsg')
+  $('autoTitle').onchange = () => save('quickMsg')
+  $('start').onclick = async () => {
+    $('start').disabled = true
+    $('runMsg').textContent = ''
+    if (await save('runMsg')) {
+      const r = await api('/api/start')
+      $('runMsg').textContent = r.ok ? '' : (r.error || 'Could not start')
+      $('runMsg').className = 'msg err'
+    }
+    $('start').disabled = false
+    poll()
+  }
+  $('stop').onclick = async () => { await api('/api/stop'); poll() }
+  $('scoreRetry').onclick = async () => { const r = await api('/api/overlay/retry'); $('runMsg').className = r.ok ? 'msg' : 'msg err'; $('runMsg').textContent = r.ok ? 'Trying the score page…' : (r.error || ''); poll() }
+
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+  const wifiMsg = (r, okText) => { $('wifiMsg').className = r.ok ? 'msg ok' : 'msg err'; $('wifiMsg').textContent = r.ok ? okText : (r.error || 'Did not work') }
+  async function loadWifi() {
+    try {
+      const w = await get('/api/wifi')
+      $('wifiNow').textContent = w.current ? `On ${w.current.ssid} · signal ${w.current.signal}%` : (w.error ? 'Wi-Fi not available here' : 'Not connected')
+      $('wifiSaved').innerHTML = (w.saved || []).map((n, i) => `<div class="net">
+        <span class="name">${i + 1}. ${esc(n.ssid || n.name)}${w.current && w.current.ssid === n.ssid ? ' <small>· connected</small>' : ''}</span>
+        <div class="row">
+          <button class="ghost" type="button" data-wifi="up" data-name="${esc(n.name)}">Connect</button>
+          ${i ? `<button class="ghost" type="button" data-wifi="moveup" data-name="${esc(n.name)}" aria-label="Move ${esc(n.ssid)} up">Move up</button>` : ''}
+          <button class="ghost" type="button" data-wifi="forget" data-name="${esc(n.name)}">Forget</button>
+        </div></div>`).join('') || '<p class="detail">No saved networks.</p>'
+    } catch (e) { if (e.message !== 'locked') $('wifiNow').textContent = 'The Stream Pi does not answer.' }
+  }
+  $('wifiSaved').onclick = async (e) => {
+    const b = e.target.closest('[data-wifi]'); if (!b) return
+    const what = b.dataset.wifi
+    $('wifiMsg').className = 'msg'; $('wifiMsg').textContent = what === 'up' ? 'Connecting… (the page may drop for a moment)' : ''
+    const r = await api(`/api/wifi/${what}`, { name: b.dataset.name })
+    wifiMsg(r, { up: 'Connected.', forget: 'Forgotten.', moveup: 'Moved up.' }[what])
+    loadWifi()
+  }
+  $('wifiScan').onclick = async () => {
+    $('wifiMsg').className = 'msg'; $('wifiMsg').textContent = 'Scanning…'
+    const r = await api('/api/wifi/scan')
+    if (!r.ok) return wifiMsg(r)
+    $('wifiSsid').innerHTML = r.networks.map((n) => `<option value="${esc(n.ssid)}">${esc(n.ssid)} · ${n.signal}% · ${esc(n.security || 'open')}</option>`).join('')
+    $('wifiMsg').textContent = `${r.networks.length} networks in range.`
+  }
+  $('wifiJoin').onclick = async () => {
+    $('wifiMsg').className = 'msg'; $('wifiMsg').textContent = 'Joining… (the page may drop for a moment)'
+    const r = await api('/api/wifi/join', { ssid: $('wifiSsid').value, password: $('wifiPw').value })
+    $('wifiPw').value = ''
+    wifiMsg(r, 'Joined and saved.')
+    loadWifi()
+  }
+  $('ytConnect').onclick = async () => {
+    if (!(await save('ytMsg'))) return
+    const r = await api('/api/youtube/connect')
+    $('ytMsg').className = r.ok ? 'msg' : 'msg err'
+    $('ytMsg').textContent = r.ok ? `Open ${r.url} on your phone and enter the code ${r.code}, with the club's Google account.` : (r.error || 'Could not start')
+  }
+  $('ytDisconnect').onclick = async () => { await api('/api/youtube/disconnect'); $('ytMsg').className = 'msg'; $('ytMsg').textContent = 'Disconnected.'; poll() }
+
+  const mmss = (ms) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` }
+  async function poll() {
+    try {
+      const s = await get('/api/status')
+      $('pill').dataset.state = s.state
+      $('pill').textContent = STATES[s.state] || s.state
+      $('state').textContent = STATES[s.state] || s.state
+      $('detail').textContent = s.detail || (s.state === 'live' ? 'The stream is on air.' : '')
+      $('fCamera').textContent = s.camera === 'test' ? 'Test pattern' : /^udp:/.test(s.camera || '') ? 'GoPro' : s.camera ? 'Connected' : '–'
+      $('fSound').textContent = s.sound || /^udp:/.test(s.camera || '') ? 'Camera microphone' : (s.state === 'stopped' ? '–' : 'Silence')
+      const from = { ledbox: 'from the LedBox', openvolley: 'from OpenVolley (backup)' }[s.overlaySource] || ''
+      $('fOverlay').textContent = ({ on: 'Showing', loading: 'Loading…', unreachable: 'Not reachable (press Connect score)', lost: 'Lost (press Connect score)', off: '–' }[s.overlay] || '–') + (from ? ` ${from}` : '')
+      $('fTitle').textContent = s.title || (s.settings?.autoTitle ? (s.settings.ytConnected ? (s.state === 'stopped' ? 'Set when live' : 'Waiting for the game names…') : 'YouTube not connected') : 'Off')
+      // connected: a green label instead of the Connect button
+      const yt = !!s.settings?.ytConnected
+      $('ytOk').hidden = !yt
+      $('ytConnect').hidden = yt
+      $('ytDisconnect').hidden = !yt
+      if (s.ytFlow) { $('ytMsg').className = 'msg'; $('ytMsg').textContent = `Open ${s.ytFlow.url} and enter the code ${s.ytFlow.code}.` }
+      else if (s.settings?.ytConnected && /code/.test($('ytMsg').textContent)) $('ytMsg').textContent = ''
+      const mbit = parseFloat(s.bitrate) / 1000
+      $('fRate').textContent = s.fps ? `${Math.round(s.fps)} fps · ${Number.isFinite(mbit) ? `${mbit.toFixed(1)} Mbit/s` : s.bitrate}` : '–'
+      $('fSince').textContent = s.since ? mmss(Date.now() - s.since) : '–'
+      $('fOut').textContent = s.output || '–'
+      $('stop').disabled = s.state === 'stopped'
+      $('start').disabled = s.state !== 'stopped'
+      if (!filled) { fill(s.settings || {}); filled = true }
+    } catch (e) {
+      if (e.message !== 'locked') $('detail').textContent = 'The Stream Pi does not answer.'
+    }
+  }
+  // a password from earlier in this tab: check it quietly, else show the access screen
+  if (pin) api('/api/pin').then((r) => { if (r.ok) unlockPage(); else if (!$('lockMsg').textContent) lock('') })
+  else $('pin').focus()
+</script>
+</body>
+</html>
