@@ -2900,7 +2900,9 @@ export function createControlServer({ hardware = null, localRelayUrl = null, boa
       const r = await listFrom(relayHttpCandidates(LOCAL_RELAY, '', httpOpts), [])
       if (!r) return
       const live = r.list.filter((m) => m && m.status === 'live').map((m) => safeMatchId(m.id))
-      if (mode === 'lan' && live.includes(matchId)) return
+      // The same match linked through the cloud: taken here instead, or the score stops when the
+      // hall's internet does.
+      if (mode === 'lan' && linkKind !== 'cloud' && live.includes(matchId)) return
       if (live.length !== 1) return
       if (ledbox.resultLayout && ledbox.currentLayout === ledbox.resultLayout && typeof ledbox.clearResult === 'function') await ledbox.clearResult()
       if (ledbox._idle && typeof ledbox.showIdle === 'function') await ledbox.showIdle(false)

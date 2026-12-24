@@ -300,6 +300,30 @@ console.log('\n[6] the cloud follow (OpenVolley online ON)')
   await app.close()
 }
 
+console.log('\n[7] a cloud match the tablet also sends straight to the board')
+{
+  const h = fakeHelper()
+  let localList = []
+  const local = http.createServer((req, res) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ matches: localList })) })
+  await new Promise((r) => local.listen(0, '127.0.0.4', r))
+  const localRelayUrl = `ws://127.0.0.4:${local.address().port}`
+  const { app, base } = await boot({ cloudRelay, localRelayUrl, boardOpenVolley: true, ovOnline: new OvOnline({ run: h.run, exists: () => true, ttlMs: 0 }) })
+  await post(base, '/api/ovonline', { on: true })
+  await J(base, '/api/ovonline')
+  await post(base, '/api/link', { source: 'cloud', matchId: 'c1' })
+  await app.server.followLocalScorer()
+  eq((await J(base, '/api/status')).linkSource, 'cloud', 'nothing live on the board itself: stays on the cloud')
+  localList = [{ id: 'c1', status: 'live' }]
+  await app.server.followLocalScorer()
+  const st = await J(base, '/api/status')
+  ok(st.matchId === 'c1' && st.linkSource === 'board' && app.sourceManager.active.relayUrl === localRelayUrl, `the same match live on the board: followed there (${st.matchId} ${st.linkSource})`)
+  const source = app.sourceManager.active
+  await app.server.followLocalScorer()
+  ok(app.sourceManager.active === source, 'and not linked again on every look')
+  await app.close()
+  local.close()
+}
+
 cloud.close()
 console.log(`\n${fail ? '❌' : '✅'} ov-online: ${pass} passed, ${fail} failed`)
 process.exit(fail ? 1 : 0)
